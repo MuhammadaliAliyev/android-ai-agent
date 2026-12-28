@@ -23,7 +23,11 @@ class AgentAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        event?.packageName?.toString()?.let { _currentPackage.value = it }
+        event?.packageName?.toString()?.let { pkg ->
+            if (pkg.isNotBlank()) {
+                _currentPackage.value = pkg
+            }
+        }
     }
 
     override fun onInterrupt() {
@@ -37,13 +41,22 @@ class AgentAccessibilityService : AccessibilityService() {
     }
 
     fun observeScreenJson(): String {
-        val (json, map) = parser.parse(rootInActiveWindow)
+        val root = rootInActiveWindow
+        root?.packageName?.toString()?.takeIf { it.isNotBlank() }?.let { _currentPackage.value = it }
+        val (json, map) = parser.parse(root)
         lastNodeMap = map
         return json
     }
 
     fun tapNode(nodeId: Int): Boolean {
         val node = lastNodeMap[nodeId] ?: return false
+        var current: AccessibilityNodeInfo? = node
+        while (current != null) {
+            if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                return true
+            }
+            current = current.parent
+        }
         if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
         val rect = Rect()
         node.getBoundsInScreen(rect)
@@ -52,11 +65,15 @@ class AgentAccessibilityService : AccessibilityService() {
 
     fun longPressNode(nodeId: Int): Boolean {
         val node = lastNodeMap[nodeId] ?: return false
-        return node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)
+        if (node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return true
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        return longPressCoordinates(rect.centerX().toFloat(), rect.centerY().toFloat())
     }
 
     fun inputText(nodeId: Int, text: String): Boolean {
         val node = lastNodeMap[nodeId] ?: return false
+        node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -65,8 +82,16 @@ class AgentAccessibilityService : AccessibilityService() {
     }
 
     fun tapCoordinates(x: Float, y: Float): Boolean {
+        if (x < 0f || y < 0f) return false
         val path = Path().apply { moveTo(x, y) }
-        val stroke = GestureDescription.StrokeDescription(path, 0, 50)
+        val stroke = GestureDescription.StrokeDescription(path, 0, 60)
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    fun longPressCoordinates(x: Float, y: Float): Boolean {
+        if (x < 0f || y < 0f) return false
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 600)
         return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 
@@ -76,13 +101,13 @@ class AgentAccessibilityService : AccessibilityService() {
         val cy = metrics.heightPixels / 2f
         val path = Path()
         when (direction.uppercase()) {
-            "DOWN" -> { path.moveTo(cx, cy * 1.5f); path.lineTo(cx, cy * 0.5f) }
-            "UP" -> { path.moveTo(cx, cy * 0.5f); path.lineTo(cx, cy * 1.5f) }
+            "DOWN" -> { path.moveTo(cx, cy * 1.45f); path.lineTo(cx, cy * 0.45f) }
+            "UP" -> { path.moveTo(cx, cy * 0.45f); path.lineTo(cx, cy * 1.45f) }
             "LEFT" -> { path.moveTo(cx * 1.6f, cy); path.lineTo(cx * 0.4f, cy) }
             "RIGHT" -> { path.moveTo(cx * 0.4f, cy); path.lineTo(cx * 1.6f, cy) }
             else -> return false
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0, 300)
+        val stroke = GestureDescription.StrokeDescription(path, 0, 320)
         return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 
@@ -105,7 +130,7 @@ class AgentAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile
         var instance: AgentAccessibilityService? = null
-            private set
+            internal set
 
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected

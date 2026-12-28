@@ -2,7 +2,7 @@
     <string name="app_name">PhoneAgent AI</string>
     <string name="accessibility_service_label">PhoneAgent Control Engine</string>
     <string name="accessibility_service_description">Allows PhoneAgent AI to observe screen elements and perform actions on your behalf.</string>
-    <string name="status_idle">Idle</string>
+    <string name="status_idle">Ready • Tap Mic to speak</string>
     <string name="btn_emergency_stop">STOP</string>
     <string name="btn_confirm">Confirm</string>
     <string name="btn_cancel">Cancel</string>

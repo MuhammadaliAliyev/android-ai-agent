@@ -1,55 +1,168 @@
 package com.phoneagent.app
 
+import android.Manifest
+import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.phoneagent.app.control.AgentAccessibilityService
+import com.phoneagent.app.overlay.OverlayHudService
 import com.phoneagent.app.ui.MainViewModel
 import com.phoneagent.app.ui.screens.ActionLogsScreen
 import com.phoneagent.app.ui.screens.ChatHomeScreen
 import com.phoneagent.app.ui.screens.PermissionsWizardScreen
 import com.phoneagent.app.ui.screens.SettingsScreen
+import com.phoneagent.app.ui.theme.PhoneAgentTheme
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
     private val vm: MainViewModel by viewModels()
+    private var pendingMicRequestFromOverlay by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleIncomingIntent(intent)
+
         setContent {
-            MaterialTheme {
-                var selectedTab by remember { mutableIntStateOf(0) }
+            PhoneAgentTheme {
+                val settings by vm.settings.collectAsState()
+                val isUz = settings.language == "uz"
+                val accessibilityConnected by AgentAccessibilityService.isConnected.collectAsState()
+                var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+
+                val overlayMicPermissionLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { _ ->
+                    pendingMicRequestFromOverlay = false
+                }
+
+                LaunchedEffect(pendingMicRequestFromOverlay) {
+                    if (pendingMicRequestFromOverlay) {
+                        overlayMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }
+
+                val needsSetupAttention = !accessibilityConnected ||
+                    !Settings.canDrawOverlays(this@MainActivity) ||
+                    !vm.voiceManager.hasMicPermission()
+
                 Scaffold(
+                    modifier = Modifier.fillMaxSize(),
                     bottomBar = {
                         NavigationBar {
-                            NavigationBarItem(selected = selectedTab == 0, onClick = { selectedTab = 0 }, icon = { Icon(Icons.Default.Chat, null) }, label = { Text("Agent") })
-                            NavigationBarItem(selected = selectedTab == 1, onClick = { selectedTab = 1 }, icon = { Icon(Icons.Default.Build, null) }, label = { Text("Setup") })
-                            NavigationBarItem(selected = selectedTab == 2, onClick = { selectedTab = 2 }, icon = { Icon(Icons.Default.Settings, null) }, label = { Text("Models") })
-                            NavigationBarItem(selected = selectedTab == 3, onClick = { selectedTab = 3 }, icon = { Icon(Icons.Default.List, null) }, label = { Text("Logs") })
+                            NavigationBarItem(
+                                selected = selectedTab == 0,
+                                onClick = { selectedTab = 0 },
+                                icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null) },
+                                label = { Text(if (isUz) "Yordamchi" else "Agent") }
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 1,
+                                onClick = { selectedTab = 1 },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (needsSetupAttention) {
+                                                Badge()
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Build, contentDescription = null)
+                                    }
+                                },
+                                label = { Text(if (isUz) "Sozlash" else "Setup") }
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 2,
+                                onClick = { selectedTab = 2 },
+                                icon = { Icon(Icons.Default.Tune, contentDescription = null) },
+                                label = { Text(if (isUz) "Sozlamalar" else "Settings") }
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 3,
+                                onClick = { selectedTab = 3 },
+                                icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
+                                label = { Text(if (isUz) "Tarix" else "Logs") }
+                            )
                         }
                     }
                 ) { padding ->
                     Box(modifier = Modifier.padding(padding)) {
                         when (selectedTab) {
-                            0 -> ChatHomeScreen(vm)
-                            1 -> PermissionsWizardScreen()
-                            2 -> SettingsScreen(vm)
-                            3 -> ActionLogsScreen(vm)
+                            0 -> ChatHomeScreen(
+                                vm = vm,
+                                onNavigateToTab = { tab -> selectedTab = tab }
+                            )
+                            1 -> PermissionsWizardScreen(vm = vm)
+                            2 -> SettingsScreen(vm = vm)
+                            3 -> ActionLogsScreen(
+                                vm = vm,
+                                onRunGoalAgain = { goal ->
+                                    selectedTab = 0
+                                    vm.submitGoal(goal)
+                                }
+                            )
                         }
                     }
                 }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(OverlayHudService.EXTRA_REQUEST_MIC, false) == true) {
+            pendingMicRequestFromOverlay = true
+            intent.removeExtra(OverlayHudService.EXTRA_REQUEST_MIC)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (OverlayHudService.isRunningService.value) {
+            OverlayHudService.sendAction(this, OverlayHudService.ACTION_APP_FOREGROUNDED)
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            val cfg = vm.settings.value
+            if ((cfg.floatingBubbleEnabled || vm.isRunning.value) && Settings.canDrawOverlays(this)) {
+                OverlayHudService.sendAction(this, OverlayHudService.ACTION_APP_BACKGROUNDED)
             }
         }
     }

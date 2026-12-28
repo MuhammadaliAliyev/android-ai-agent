@@ -4,6 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -18,6 +19,9 @@ data class AgentStepDecision(
 ) {
     fun intParam(key: String): Int? = params[key]?.jsonPrimitive?.intOrNull
     fun stringParam(key: String): String? = params[key]?.jsonPrimitive?.content
+    fun booleanParam(key: String): Boolean? =
+        params[key]?.jsonPrimitive?.booleanOrNull
+            ?: params[key]?.jsonPrimitive?.content?.lowercase()?.toBooleanStrictOrNull()
 }
 
 object StrictActionParser {

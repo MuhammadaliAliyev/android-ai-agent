@@ -5,8 +5,6 @@ import com.phoneagent.app.data.SettingsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -34,16 +32,32 @@ class CloudApiProvider @Inject constructor(
         withContext(Dispatchers.IO) {
             runCatching {
                 val cfg = settingsRepo.settings.value
-                require(cfg.apiKey.isNotBlank()) { "API key is empty. Please set it in Settings." }
+                val isUz = cfg.language == "uz"
+                require(cfg.apiKey.isNotBlank()) {
+                    if (isUz) "API kalit kiritilmagan. Sozlamalar bo'limidan API Key kiriting."
+                    else "API key is empty. Please set it in Settings."
+                }
+                val model = cfg.cloudModelName.ifBlank { "gemini-2.5-flash" }
 
                 when (cfg.cloudProvider) {
-                    CloudProviderType.GEMINI -> callGemini(cfg.apiKey, cfg.cloudModelName, systemPrompt, userPrompt)
-                    CloudProviderType.OPENAI_COMPATIBLE -> callOpenAi(cfg.baseUrl, cfg.apiKey, cfg.cloudModelName, systemPrompt, userPrompt)
+                    CloudProviderType.GEMINI -> callGemini(cfg.apiKey, model, cfg.temperature, systemPrompt, userPrompt)
+                    CloudProviderType.OPENAI_COMPATIBLE -> callOpenAi(cfg.baseUrl, cfg.apiKey, model, cfg.temperature, systemPrompt, userPrompt)
                 }
             }
         }
 
-    private fun callGemini(apiKey: String, model: String, systemPrompt: String, userPrompt: String): String {
+    suspend fun testConnection(): Result<String> {
+        val pingSystem = "Return ONLY valid JSON: {\"thought\":\"ok\",\"action\":\"done\",\"params\":{},\"is_done\":true,\"message\":\"Connected!\"}"
+        return generateNextAction(pingSystem, "Ping test")
+    }
+
+    private fun callGemini(
+        apiKey: String,
+        model: String,
+        temperature: Float,
+        systemPrompt: String,
+        userPrompt: String
+    ): String {
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
         val bodyJson = buildJsonObject {
             put("systemInstruction", buildJsonObject {
@@ -60,7 +74,7 @@ class CloudApiProvider @Inject constructor(
                 })
             })
             put("generationConfig", buildJsonObject {
-                put("temperature", JsonPrimitive(0.1))
+                put("temperature", JsonPrimitive(temperature))
                 put("responseMimeType", JsonPrimitive("application/json"))
             })
         }.toString()
@@ -68,19 +82,28 @@ class CloudApiProvider @Inject constructor(
         val req = Request.Builder().url(url).post(bodyJson.toRequestBody(mediaType)).build()
         client.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) error("Gemini API error ${resp.code}:$raw")
+            if (!resp.isSuccessful) error("Gemini API (${resp.code}): ${raw.take(240)}")
             val root = json.parseToJsonElement(raw).jsonObject
-            return root["candidates"]!!.jsonArray[0].jsonObject["content"]!!
+            val candidates = root["candidates"]?.jsonArray
+                ?: error("Gemini response contained no candidates")
+            return candidates[0].jsonObject["content"]!!
                 .jsonObject["parts"]!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content
         }
     }
 
-    private fun callOpenAi(baseUrl: String, apiKey: String, model: String, systemPrompt: String, userPrompt: String): String {
-        val cleanBase = baseUrl.trimEnd('/')
+    private fun callOpenAi(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        temperature: Float,
+        systemPrompt: String,
+        userPrompt: String
+    ): String {
+        val cleanBase = baseUrl.trimEnd('/').ifBlank { "https://openrouter.ai/api/v1" }
         val url = "$cleanBase/chat/completions"
         val bodyJson = buildJsonObject {
             put("model", JsonPrimitive(model))
-            put("temperature", JsonPrimitive(0.1))
+            put("temperature", JsonPrimitive(temperature))
             put("messages", buildJsonArray {
                 add(buildJsonObject {
                     put("role", JsonPrimitive("system"))
@@ -101,9 +124,11 @@ class CloudApiProvider @Inject constructor(
 
         client.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) error("API error ${resp.code}:$raw")
+            if (!resp.isSuccessful) error("API (${resp.code}): ${raw.take(240)}")
             val root = json.parseToJsonElement(raw).jsonObject
-            return root["choices"]!!.jsonArray[0].jsonObject["message"]!!
+            val choices = root["choices"]?.jsonArray
+                ?: error("API response contained no choices")
+            return choices[0].jsonObject["message"]!!
                 .jsonObject["content"]!!.jsonPrimitive.content
         }
     }

@@ -7,6 +7,8 @@ import androidx.security.crypto.MasterKey
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -22,45 +24,75 @@ data class AgentSettings(
     val localModelPath: String = "",
     val language: String = "uz",
     val maxSteps: Int = 15,
-    val safetyConfirmEnabled: Boolean = true
-)
+    val stepDelayMs: Int = 900,
+    val loopThreshold: Int = 3,
+    val temperature: Float = 0.1f,
+    val localMaxTokens: Int = 1024,
+    val safetyConfirmEnabled: Boolean = true,
+    val voiceOutputEnabled: Boolean = true,
+    val autoSendVoice: Boolean = true,
+    val floatingBubbleEnabled: Boolean = true,
+    val quickCommands: List<String> = emptyList()
+) {
+    fun normalized(): AgentSettings = copy(
+        language = if (language == "en") "en" else "uz",
+        maxSteps = maxSteps.coerceIn(3, 50),
+        stepDelayMs = stepDelayMs.coerceIn(300, 3000),
+        loopThreshold = loopThreshold.coerceIn(2, 6),
+        temperature = temperature.coerceIn(0.0f, 1.0f),
+        localMaxTokens = localMaxTokens.coerceIn(256, 2048)
+    )
+}
 
 @Singleton
-class SettingsRepository @Inject constructor(
-    @ApplicationContext context: Context
+class SettingsRepository(
+    private val prefs: SharedPreferences
 ) {
-    private val prefs: SharedPreferences = try {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            context,
-            "phone_agent_secure_prefs",
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
-    } catch (e: Exception) {
-        context.getSharedPreferences("phone_agent_fallback_prefs", Context.MODE_PRIVATE)
-    }
+    @Inject
+    constructor(@ApplicationContext context: Context) : this(createSecurePrefs(context))
+
+    private val json = Json { ignoreUnknownKeys = true }
 
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<AgentSettings> = _settings
 
-    private fun load(): AgentSettings = AgentSettings(
-        aiMode = AiMode.valueOf(prefs.getString("ai_mode", AiMode.CLOUD_API.name) ?: AiMode.CLOUD_API.name),
-        cloudProvider = CloudProviderType.valueOf(prefs.getString("cloud_provider", CloudProviderType.GEMINI.name) ?: CloudProviderType.GEMINI.name),
-        apiKey = prefs.getString("api_key", "") ?: "",
-        baseUrl = prefs.getString("base_url", "https://openrouter.ai/api/v1") ?: "https://openrouter.ai/api/v1",
-        cloudModelName = prefs.getString("cloud_model", "gemini-2.5-flash") ?: "gemini-2.5-flash",
-        localModelPath = prefs.getString("local_model_path", "") ?: "",
-        language = prefs.getString("language", "uz") ?: "uz",
-        maxSteps = prefs.getInt("max_steps", 15),
-        safetyConfirmEnabled = prefs.getBoolean("safety_confirm", true)
-    )
+    private fun load(): AgentSettings {
+        val rawQuick = prefs.getString("quick_commands", null)
+        val parsedQuick = if (!rawQuick.isNullOrBlank()) {
+            runCatching { json.decodeFromString<List<String>>(rawQuick) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        return AgentSettings(
+            aiMode = runCatching {
+                AiMode.valueOf(prefs.getString("ai_mode", AiMode.CLOUD_API.name) ?: AiMode.CLOUD_API.name)
+            }.getOrDefault(AiMode.CLOUD_API),
+            cloudProvider = runCatching {
+                CloudProviderType.valueOf(
+                    prefs.getString("cloud_provider", CloudProviderType.GEMINI.name) ?: CloudProviderType.GEMINI.name
+                )
+            }.getOrDefault(CloudProviderType.GEMINI),
+            apiKey = prefs.getString("api_key", "") ?: "",
+            baseUrl = prefs.getString("base_url", "https://openrouter.ai/api/v1") ?: "https://openrouter.ai/api/v1",
+            cloudModelName = prefs.getString("cloud_model", "gemini-2.5-flash") ?: "gemini-2.5-flash",
+            localModelPath = prefs.getString("local_model_path", "") ?: "",
+            language = prefs.getString("language", "uz") ?: "uz",
+            maxSteps = prefs.getInt("max_steps", 15),
+            stepDelayMs = prefs.getInt("step_delay_ms", 900),
+            loopThreshold = prefs.getInt("loop_threshold", 3),
+            temperature = prefs.getFloat("temperature", 0.1f),
+            localMaxTokens = prefs.getInt("local_max_tokens", 1024),
+            safetyConfirmEnabled = prefs.getBoolean("safety_confirm", true),
+            voiceOutputEnabled = prefs.getBoolean("voice_output", true),
+            autoSendVoice = prefs.getBoolean("auto_send_voice", true),
+            floatingBubbleEnabled = prefs.getBoolean("floating_bubble", true),
+            quickCommands = parsedQuick
+        ).normalized()
+    }
 
     fun update(transform: (AgentSettings) -> AgentSettings) {
-        val updated = transform(_settings.value)
+        val updated = transform(_settings.value).normalized()
         prefs.edit()
             .putString("ai_mode", updated.aiMode.name)
             .putString("cloud_provider", updated.cloudProvider.name)
@@ -70,8 +102,35 @@ class SettingsRepository @Inject constructor(
             .putString("local_model_path", updated.localModelPath)
             .putString("language", updated.language)
             .putInt("max_steps", updated.maxSteps)
+            .putInt("step_delay_ms", updated.stepDelayMs)
+            .putInt("loop_threshold", updated.loopThreshold)
+            .putFloat("temperature", updated.temperature)
+            .putInt("local_max_tokens", updated.localMaxTokens)
             .putBoolean("safety_confirm", updated.safetyConfirmEnabled)
+            .putBoolean("voice_output", updated.voiceOutputEnabled)
+            .putBoolean("auto_send_voice", updated.autoSendVoice)
+            .putBoolean("floating_bubble", updated.floatingBubbleEnabled)
+            .putString("quick_commands", json.encodeToString(updated.quickCommands))
             .apply()
         _settings.value = updated
+    }
+
+    companion object {
+        private fun createSecurePrefs(context: Context): SharedPreferences {
+            return try {
+                val masterKey = MasterKey.Builder(context)
+                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                    .build()
+                EncryptedSharedPreferences.create(
+                    context,
+                    "phone_agent_secure_prefs",
+                    masterKey,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                )
+            } catch (_: Exception) {
+                context.getSharedPreferences("phone_agent_fallback_prefs", Context.MODE_PRIVATE)
+            }
+        }
     }
 }
