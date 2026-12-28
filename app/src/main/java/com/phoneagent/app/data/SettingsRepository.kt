@@ -1,0 +1,77 @@
+package com.phoneagent.app.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import javax.inject.Inject
+import javax.inject.Singleton
+
+enum class AiMode { LOCAL, CLOUD_API, HYBRID_AUTO }
+enum class CloudProviderType { GEMINI, OPENAI_COMPATIBLE }
+
+data class AgentSettings(
+    val aiMode: AiMode = AiMode.CLOUD_API,
+    val cloudProvider: CloudProviderType = CloudProviderType.GEMINI,
+    val apiKey: String = "",
+    val baseUrl: String = "https://openrouter.ai/api/v1",
+    val cloudModelName: String = "gemini-2.5-flash",
+    val localModelPath: String = "",
+    val language: String = "uz",
+    val maxSteps: Int = 15,
+    val safetyConfirmEnabled: Boolean = true
+)
+
+@Singleton
+class SettingsRepository @Inject constructor(
+    @ApplicationContext context: Context
+) {
+    private val prefs: SharedPreferences = try {
+        val masterKey = MasterKey.Builder(context)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        EncryptedSharedPreferences.create(
+            context,
+            "phone_agent_secure_prefs",
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    } catch (e: Exception) {
+        context.getSharedPreferences("phone_agent_fallback_prefs", Context.MODE_PRIVATE)
+    }
+
+    private val _settings = MutableStateFlow(load())
+    val settings: StateFlow<AgentSettings> = _settings
+
+    private fun load(): AgentSettings = AgentSettings(
+        aiMode = AiMode.valueOf(prefs.getString("ai_mode", AiMode.CLOUD_API.name) ?: AiMode.CLOUD_API.name),
+        cloudProvider = CloudProviderType.valueOf(prefs.getString("cloud_provider", CloudProviderType.GEMINI.name) ?: CloudProviderType.GEMINI.name),
+        apiKey = prefs.getString("api_key", "") ?: "",
+        baseUrl = prefs.getString("base_url", "https://openrouter.ai/api/v1") ?: "https://openrouter.ai/api/v1",
+        cloudModelName = prefs.getString("cloud_model", "gemini-2.5-flash") ?: "gemini-2.5-flash",
+        localModelPath = prefs.getString("local_model_path", "") ?: "",
+        language = prefs.getString("language", "uz") ?: "uz",
+        maxSteps = prefs.getInt("max_steps", 15),
+        safetyConfirmEnabled = prefs.getBoolean("safety_confirm", true)
+    )
+
+    fun update(transform: (AgentSettings) -> AgentSettings) {
+        val updated = transform(_settings.value)
+        prefs.edit()
+            .putString("ai_mode", updated.aiMode.name)
+            .putString("cloud_provider", updated.cloudProvider.name)
+            .putString("api_key", updated.apiKey)
+            .putString("base_url", updated.baseUrl)
+            .putString("cloud_model", updated.cloudModelName)
+            .putString("local_model_path", updated.localModelPath)
+            .putString("language", updated.language)
+            .putInt("max_steps", updated.maxSteps)
+            .putBoolean("safety_confirm", updated.safetyConfirmEnabled)
+            .apply()
+        _settings.value = updated
+    }
+}

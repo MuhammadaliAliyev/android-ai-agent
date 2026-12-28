@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">PhoneAgent SI</string>
+    <string name="accessibility_service_label">PhoneAgent Boshqaruv Tizimi</string>
+    <string name="accessibility_service_description">PhoneAgent SI yordamchisiga ekranni ko‘rish va sizning nomingizdan amallarni bajarishga ruxsat beradi.</string>
+    <string name="status_idle">Kutish rejimida</string>
+    <string name="btn_emergency_stop">TO‘XTATISH</string>
+    <string name="btn_confirm">Tasdiqlash</string>
+    <string name="btn_cancel">Bekor qilish</string>
+</resources>
