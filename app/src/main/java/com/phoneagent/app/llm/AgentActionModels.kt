@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 @Serializable
 data class AgentStepDecision(
@@ -18,6 +19,7 @@ data class AgentStepDecision(
     val message: String? = null
 ) {
     fun intParam(key: String): Int? = params[key]?.jsonPrimitive?.intOrNull
+    fun longParam(key: String): Long? = params[key]?.jsonPrimitive?.longOrNull
     fun stringParam(key: String): String? = params[key]?.jsonPrimitive?.content
     fun booleanParam(key: String): Boolean? =
         params[key]?.jsonPrimitive?.booleanOrNull

@@ -167,14 +167,14 @@ $visionNote$memoryNote
 Always reply naturally in $replyLang.
 
 Return a valid JSON object matching this schema:
-{"thought":"short reasoning","action":"chat|tap|tap_coordinates|long_press|input_text|clear_text|paste_text|press_enter|scroll|swipe|global_action|open_app|open_settings|flashlight|volume|set_alarm|dial|open_sms|read_notifications|reply_notification|set_clipboard|wait|done","params":{},"requires_confirmation":false,"is_done":false,"message":"reply to user"}
+{"thought":"short reasoning","action":"chat|tap|tap_coordinates|long_press|input_text|clear_text|paste_text|press_enter|scroll|swipe|global_action|open_app|open_settings|flashlight|volume|set_alarm|set_timer|add_calendar_event|open_url|share_text|get_clipboard|search_contacts|dial|open_sms|read_notifications|reply_notification|set_clipboard|wait|done","params":{},"requires_confirmation":false,"is_done":false,"message":"reply to user"}
 
 CRITICAL CONVERSATION RULE:
 - If the user is greeting you, chatting casually, asking a general knowledge question, asking for advice/translation/coding/explanations, or anything that does NOT require operating apps on the phone:
   DO NOT touch the screen and DO NOT return an error! Immediately reply naturally with:
   {"thought":"Casual chat or Q&A","action":"chat","params":{},"requires_confirmation":false,"is_done":true,"message":"<your friendly, helpful conversational reply in $replyLang>"}
 
-Device control action params (use ONLY when the user asks to perform an action on the phone):
+Device control action params (prefer direct system tools over UI tapping whenever applicable):
 - tap / long_press: {"node_id": 12}
 - tap_coordinates: {"x": 540, "y": 1200}
 - input_text: {"node_id": 5, "text": "hello"}
@@ -189,6 +189,12 @@ Device control action params (use ONLY when the user asks to perform an action o
 - flashlight: {"enable": true}
 - volume: {"direction": "UP|DOWN"}
 - set_alarm: {"hour": 7, "minute": 30, "message": "Alarm"}
+- set_timer: {"seconds": 300, "message": "Tea timer"}
+- add_calendar_event: {"title": "Meeting", "minutes_from_now": 60, "duration_minutes": 45, "location": "Office"}
+- open_url: {"url": "https://example.com"}
+- share_text: {"text": "Message to share", "subject": "Optional title"}
+- get_clipboard: {} (reads current clipboard text safely into next step context)
+- search_contacts: {"query": "Name"} (looks up contact phone numbers or opens Contacts)
 - dial: {"phone": "+998901234567"}
 - open_sms: {"phone": "+998901234567", "body": "Text"}
 - read_notifications: {"app": "Telegram", "limit": 5} (app optional; returns redacted recent notifications without opening apps)
@@ -478,6 +484,8 @@ Return ONLY valid JSON: {"thought":"screen analysis","action":"chat","params":{}
         val history = mutableListOf<String>()
         val recordedSteps = mutableListOf<AgentStepDecision>()
         var lastNotificationsContext = ""
+        var lastToolOutput = ""
+        var lastActionName = ""
         val approvedProtectedPackages = mutableSetOf<String>()
         var lastUiSignature = ""
         var sameUiCount = 0
@@ -665,8 +673,9 @@ Return ONLY valid JSON: {"thought":"screen analysis","action":"chat","params":{}
                             )
                         }
                         appendLine("Recent Action History: ${history.takeLast(5).joinToString(" | ").ifBlank { "none" }}")
-                        if (sameUiCount >= 1) {
-                            appendLine("WARNING: Screen did not change after the previous action. Inspect the Vision screenshot or try press_enter, scroll, tap_coordinates, or open_app.")
+                        val selfVerify = buildSelfVerifyHint(sameUiCount, lastActionName)
+                        if (selfVerify.isNotBlank()) {
+                            appendLine(selfVerify)
                         }
                         appendLine("Visible UI Elements: ${uiJson.take(6500)}")
                     } else {
@@ -675,6 +684,10 @@ Return ONLY valid JSON: {"thought":"screen analysis","action":"chat","params":{}
                     if (lastNotificationsContext.isNotBlank()) {
                         appendLine("Recent Notifications (redacted):")
                         appendLine(lastNotificationsContext)
+                    }
+                    if (lastToolOutput.isNotBlank()) {
+                        appendLine("Previous Direct Tool Output:")
+                        appendLine(lastToolOutput)
                     }
                 }
 
@@ -747,8 +760,28 @@ Return ONLY valid JSON: {"thought":"screen analysis","action":"chat","params":{}
                         appFilter = decision.stringParam("app"),
                         limit = decision.intParam("limit") ?: 5
                     )
+                    lastActionName = actionLower
                     history.add("Step $step: read_notifications -> loaded")
                     recordStep(userGoal, step, decision.thought.ifBlank { "Read notifications" }, actionLower, "OK", usedVisionThisStep)
+                    continue
+                }
+
+                if (actionLower == "get_clipboard") {
+                    val clipText = systemActions.readClipboard(redactSensitiveData = cfg.redactSensitiveData)
+                    lastToolOutput = if (clipText.isBlank()) "Clipboard is empty." else "Clipboard: $clipText"
+                    lastActionName = actionLower
+                    history.add("Step $step: get_clipboard -> ${if (clipText.isBlank()) "EMPTY" else "OK"}")
+                    recordStep(userGoal, step, decision.thought.ifBlank { "Read clipboard" }, actionLower, "OK", usedVisionThisStep)
+                    continue
+                }
+
+                if (actionLower == "search_contacts") {
+                    val query = decision.stringParam("query") ?: decision.stringParam("name") ?: ""
+                    val contactRes = systemActions.searchContacts(query)
+                    lastToolOutput = if (contactRes.isBlank()) "No contacts found for '$query'." else "Contacts:\n$contactRes"
+                    lastActionName = actionLower
+                    history.add("Step $step: search_contacts($query) -> OK")
+                    recordStep(userGoal, step, decision.thought.ifBlank { "Search contacts: $query" }, actionLower, "OK", usedVisionThisStep)
                     continue
                 }
 
@@ -770,6 +803,7 @@ Return ONLY valid JSON: {"thought":"screen analysis","action":"chat","params":{}
                 updateStatus("$step/$maxSteps • ${decision.action}")
                 val ok = executeDecision(service, decision)
                 val status = if (ok) "OK" else "FAILED"
+                lastActionName = decision.action
                 if (ok) {
                     sanitizeStepForMacro(decision)?.let { recordedSteps.add(it) }
                 }
@@ -1066,6 +1100,28 @@ Return ONLY valid JSON: {"thought":"screen analysis","action":"chat","params":{}
                 val msg = d.stringParam("message") ?: "PhoneAgent"
                 systemActions.setAlarm(hour, minute, msg)
             }
+            "set_timer" -> {
+                val seconds = d.intParam("seconds") ?: ((d.intParam("minutes") ?: return false) * 60)
+                val msg = d.stringParam("message") ?: "PhoneAgent Timer"
+                systemActions.setTimer(seconds, msg)
+            }
+            "add_calendar_event" -> {
+                val title = d.stringParam("title") ?: return false
+                systemActions.addCalendarEvent(
+                    title = title,
+                    description = d.stringParam("description") ?: "",
+                    location = d.stringParam("location") ?: "",
+                    beginTimeMs = d.longParam("begin_time_ms"),
+                    minutesFromNow = d.intParam("minutes_from_now"),
+                    durationMinutes = d.intParam("duration_minutes") ?: 60
+                )
+            }
+            "open_url" -> systemActions.openUrl(d.stringParam("url") ?: "")
+            "share_text" -> systemActions.shareText(
+                text = d.stringParam("text") ?: "",
+                subject = d.stringParam("subject") ?: ""
+            )
+            "get_clipboard", "search_contacts" -> true
             "dial" -> systemActions.dialNumber(d.stringParam("phone") ?: "")
             "open_sms" -> systemActions.openSms(
                 d.stringParam("phone") ?: "",
@@ -1115,10 +1171,11 @@ Return ONLY valid JSON: {"thought":"screen analysis","action":"chat","params":{}
     companion object {
         private val DEVICE_ACTION_KEYWORDS = listOf(
             "och", "ochib", "bos", "bosing", "kir", "yoz", "jo'nat", "yubor", "qo'y", "yoq", "o'chir",
-            "chiroq", "fonar", "budilnik", "soat", "qo'ng'iroq", "telefon qil", "sms", "xabar",
-            "bildirishnoma", "ekran", "skrinshot", "sozlama", "ovozni", "tovush", "nusxa",
-            "telegram", "youtube", "instagram", "whatsapp", "chrome", "gmail", "maps", "spotify",
-            "wifi", "wi-fi", "bluetooth", "flashlight", "alarm", "volume", "settings", "dial",
+            "chiroq", "fonar", "budilnik", "taymer", "soat", "kalendar", "eslatma", "qo'ng'iroq", "telefon qil",
+            "sms", "xabar", "bildirishnoma", "ekran", "skrinshot", "sozlama", "ovozni", "tovush", "nusxa",
+            "ulash", "kontakt", "telegram", "youtube", "instagram", "whatsapp", "chrome", "gmail", "maps",
+            "spotify", "wifi", "wi-fi", "bluetooth", "flashlight", "alarm", "timer", "calendar", "volume",
+            "settings", "dial", "contact", "share", "http://", "https://",
             "open ", "tap ", "click ", "press ", "scroll", "swipe", "type ", "send ", "call ",
             "turn on", "turn off", "screen", "notification", "clipboard", "paste", "back", "home"
         )
@@ -1137,6 +1194,13 @@ Return ONLY valid JSON: {"thought":"screen analysis","action":"chat","params":{}
             if (lower.endsWith("?")) return true
             if (CONVERSATIONAL_PREFIXES.any { lower.startsWith(it) || lower == it.trim() }) return true
             return false
+        }
+
+        internal fun buildSelfVerifyHint(sameUiCount: Int, lastAction: String): String {
+            if (sameUiCount < 1) return ""
+            val actionNote = if (lastAction.isNotBlank()) " ('$lastAction')" else ""
+            return "SELF-VERIFY WARNING (stuck x$sameUiCount): The previous action$actionNote did NOT change the screen! " +
+                "Do NOT repeat the exact same tap. Try scrolling, tapping a different badge/coordinate, pressing press_enter/BACK, or using a direct system tool."
         }
     }
 }

@@ -110,4 +110,33 @@ object WorkflowCodec {
                 )
             }
     }
+
+    private val templateVarRegex = Regex("\\{([a-zA-Z0-9_]{1,24})\\}")
+
+    fun extractTemplateVariables(goal: String, stepsJson: String = ""): List<String> {
+        val found = LinkedHashSet<String>()
+        templateVarRegex.findAll(goal).forEach { found.add(it.groupValues[1]) }
+        templateVarRegex.findAll(stepsJson).forEach { found.add(it.groupValues[1]) }
+        return found.toList()
+    }
+
+    fun applyTemplateVariables(text: String, values: Map<String, String>): String {
+        if (values.isEmpty()) return text
+        var result = text
+        values.forEach { (key, value) ->
+            result = result.replace("{$key}", value)
+        }
+        return result
+    }
+
+    fun resolveWorkflowWithVariables(
+        workflow: SavedWorkflowEntity,
+        values: Map<String, String>
+    ): SavedWorkflowEntity {
+        if (values.isEmpty()) return workflow
+        return workflow.copy(
+            goal = applyTemplateVariables(workflow.goal, values),
+            stepsJson = applyTemplateVariables(workflow.stepsJson, values)
+        )
+    }
 }

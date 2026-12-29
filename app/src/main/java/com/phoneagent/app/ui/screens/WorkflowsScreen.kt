@@ -95,6 +95,7 @@ fun WorkflowsScreen(
 
     var dialogState by remember { mutableStateOf<WorkflowDialogState?>(null) }
     var deleteCandidate by remember { mutableStateOf<SavedWorkflowEntity?>(null) }
+    var paramPromptCandidate by remember { mutableStateOf<SavedWorkflowEntity?>(null) }
     var backupFeedback by remember { mutableStateOf<String?>(null) }
     val dateFmt = remember { SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()) }
 
@@ -244,7 +245,14 @@ fun WorkflowsScreen(
                         isUz = isUz,
                         isBusy = isRunning,
                         dateFmt = dateFmt,
-                        onRun = { onRunWorkflow(workflow) },
+                        onRun = {
+                            val vars = WorkflowCodec.extractTemplateVariables(workflow.goal, workflow.stepsJson)
+                            if (vars.isNotEmpty()) {
+                                paramPromptCandidate = workflow
+                            } else {
+                                onRunWorkflow(workflow)
+                            }
+                        },
                         onToggleEnabled = { enabled -> vm.toggleWorkflowEnabled(workflow, enabled) },
                         onEdit = {
                             dialogState = WorkflowDialogState(
@@ -264,6 +272,54 @@ fun WorkflowsScreen(
                 }
             }
         }
+    }
+
+    paramPromptCandidate?.let { wf ->
+        val vars = remember(wf.id, wf.goal, wf.stepsJson) {
+            WorkflowCodec.extractTemplateVariables(wf.goal, wf.stepsJson)
+        }
+        var values by remember(wf.id) { mutableStateOf(vars.associateWith { "" }) }
+        AlertDialog(
+            onDismissRequest = { paramPromptCandidate = null },
+            title = {
+                Text(if (isUz) "Parametrlarni kiriting" else "Fill Macro Parameters")
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = wf.name,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    vars.forEach { key ->
+                        OutlinedTextField(
+                            value = values[key].orEmpty(),
+                            onValueChange = { v -> values = values + (key to v) },
+                            label = { Text("{$key}") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val resolved = WorkflowCodec.resolveWorkflowWithVariables(wf, values)
+                        paramPromptCandidate = null
+                        onRunWorkflow(resolved)
+                    },
+                    enabled = vars.all { !values[it].isNullOrBlank() }
+                ) {
+                    Text(if (isUz) "Ishga tushirish" else "Run")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { paramPromptCandidate = null }) {
+                    Text(if (isUz) "Bekor qilish" else "Cancel")
+                }
+            }
+        )
     }
 
     dialogState?.let { state ->
