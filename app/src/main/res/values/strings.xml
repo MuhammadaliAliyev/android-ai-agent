@@ -6,4 +6,10 @@
     <string name="btn_emergency_stop">STOP</string>
     <string name="btn_confirm">Confirm</string>
     <string name="btn_cancel">Cancel</string>
+    <string name="qs_tile_label">PhoneAgent</string>
+    <string name="widget_status_ready">Ready • Tap to chat</string>
+    <string name="widget_status_active">Bubble active</string>
+    <string name="widget_btn_bubble">Voice</string>
+    <string name="notification_listener_label">PhoneAgent Notification Reader</string>
+    <string name="voice_interaction_label">PhoneAgent AI Assistant</string>
 </resources>

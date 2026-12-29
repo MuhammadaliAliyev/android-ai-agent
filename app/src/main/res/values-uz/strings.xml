@@ -6,4 +6,10 @@
     <string name="btn_emergency_stop">TO‘XTATISH</string>
     <string name="btn_confirm">Tasdiqlash</string>
     <string name="btn_cancel">Bekor qilish</string>
+    <string name="qs_tile_label">PhoneAgent</string>
+    <string name="widget_status_ready">Tayyor • Yozish uchun bosing</string>
+    <string name="widget_status_active">Tugma faol</string>
+    <string name="widget_btn_bubble">Ovoz</string>
+    <string name="notification_listener_label">PhoneAgent Bildirishnoma O‘quvchi</string>
+    <string name="voice_interaction_label">PhoneAgent AI Yordamchi</string>
 </resources>

@@ -1,21 +1,23 @@
-# PhoneAgent AI v3.0
+# PhoneAgent AI v3.5
 
-Autonomous Multimodal Android AI Assistant (`com.phoneagent.app`) with **Saved Workflows/Macros & Schedules**, **Local SLM 2.0 (MediaPipe 0.10.35 + Download Manager)**, **Vision Set-of-Mark Screen Understanding**, **Gemini Live Continuous Voice Mode**, **Cloud AI Audio STT 2.0**, **Privacy & Banking Shield**, and **Floating Mini-Assistant Bubble**.
+Autonomous Multimodal Android AI Assistant (`com.phoneagent.app`) with **System-Level Integration (Default Assistant, Notification Reader/Reply, Quick Settings Tile, Home Widget)**, **Saved Workflows/Macros & Schedules**, **Local SLM 2.0 (MediaPipe 0.10.35 + Download Manager)**, **Vision Set-of-Mark Screen Understanding**, **Gemini Live Continuous Voice Mode**, **Cloud AI Audio STT 2.0**, and **Privacy & Banking Shield**.
 
-## Yangi imkoniyatlar (v3.0)
+## Yangi imkoniyatlar (v3.5)
 
-1. **⚡ Saqlangan Ssenariylar (Makroslar) va `WorkManager` jadvali (v3.0a):**
-   - Room v3 (`SavedWorkflowEntity`, `MIGRATION_2_3`) orqali vazifalarni doimiy saqlash.
-   - Muvaffaqiyatli tugagan vazifalarning xavfsiz qadamlarini avtomatik yozib olish (`parol`, `OTP` va karta ma’lumotlari chiqarib tashlanadi).
-   - **0-LLM Makro qayta ijro:** yozilgan qadamlar AI chaqiruvisiz bajariladi, ekran o‘zgarsa avtomatik LLM fallback ishlaydi.
-   - **Jadval (`WorkManager`):** kunlik (`HH:MM`) va interval (`1–168 soat`) avtomatik ishga tushirish.
-   - Yangi **Makros / Macros** bo‘limi (tayyor shablonlar, qo‘shish/tahrirlash/o‘chirish, 1 bosishda ishga tushirish).
+1. **🔔 Bildirishnomalarni o‘qish va javob berish (`AgentNotificationListenerService`):**
+   - Ilovani ochmasdan oxirgi Telegram/SMS xabarlarni o‘qish (`read_notifications`) va `RemoteInput` orqali to‘g‘ridan-to‘g‘ri javob yozish (`reply_notification`, foydalanuvchi tasdig‘i bilan).
+   - **Maxfiylik:** OTP, parol va karta raqamlari avtomatik `[OTP_REDACTED]` / `[CARD_REDACTED]` ga almashtiriladi.
+2. **⚡ Quick Settings Tile & Home Screen Widget:**
+   - Yuqori pardadan (`AgentTileService`) 1 bosishda yumaloq suzuvchi tugmani yoqish/o‘chirish.
+   - Bosh ekranda ixcham vidjet (`PhoneAgentWidgetProvider`) — ilova va ovozli yordamchiga tezkor kirish.
+3. **🎙 Default Digital Assistant (`VoiceInteractionService`):**
+   - Quvvat tugmasini bosib turganda yoki burchakdan surilganda PhoneAgent AI ochilishi.
 
-2. **🧠 Local SLM 2.0 — Oflayn AI (v3.0b):**
-   - `com.google.mediapipe:tasks-genai:0.10.35` ga yangilandi.
-   - **Delegate tanlovi:** `Auto`, `CPU`, `GPU` (GPU xato bersa avtomatik CPU fallback).
-   - **Idle Auto-Unload taymeri:** model ishlatilmasa belgilangan daqiqadan keyin (standart **3 daqiqa**) RAMdan avtomatik bo‘shatiladi.
-   - **Model katalogi va Download Manager:** RAM mosligi tekshiruvi (`RAM OK` / `Tight RAM` / `Low RAM`), to‘g‘ridan-to‘g‘ri URL orqali HTTP Range resume bilan yuklab olish, progress, bekor qilish va o‘chirish ([LocalSlmSection.kt](app/src/main/java/com/phoneagent/app/ui/screens/LocalSlmSection.kt)).
+## Avvalgi asosiy yangilanishlar (v3.0)
+
+- **Saqlangan Ssenariylar (Makroslar) va `WorkManager` jadvali:** Room v3 (`SavedWorkflowEntity`), 0-LLM makro qayta ijro (avtomatik LLM fallback bilan), kunlik/interval jadval, **Makros** bo‘limi.
+- **Local SLM 2.0:** `tasks-genai:0.10.35`, `Auto`/`CPU`/`GPU` delegate tanlovi, 3 daqiqalik **Idle Auto-Unload** taymeri, model katalogi va HTTP Range resume Download Manager.
+- **APK hajmi optimizatsiyasi:** `arm64-v8a` + `useLegacyPackaging = true` (debug APK ~30 MB, R8 release APK ~12 MB; hamma ABI uchun `-PincludeAllAbis=true`).
 
 ## Yig'ish va Testlash (Build & Test)
 
@@ -23,6 +25,7 @@ Autonomous Multimodal Android AI Assistant (`com.phoneagent.app`) with **Saved W
 ./gradlew testDebugUnitTest
 ./gradlew lintDebug
 ./gradlew assembleDebug
+./gradlew assembleRelease
 ```
 
 Tayyor APK manzili: `app/build/outputs/apk/debug/app-debug.apk`

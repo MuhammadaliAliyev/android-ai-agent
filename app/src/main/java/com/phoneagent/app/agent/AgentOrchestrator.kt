@@ -19,6 +19,7 @@ import com.phoneagent.app.llm.StrictActionParser
 import com.phoneagent.app.overlay.OverlayHudService
 import com.phoneagent.app.safety.SafetyGuardrail
 import com.phoneagent.app.safety.SensitiveDataRedactor
+import com.phoneagent.app.system.NotificationStore
 import com.phoneagent.app.voice.VoiceManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -147,7 +148,7 @@ $visionNote
 Always reply naturally in $replyLang.
 
 Return a valid JSON object matching this schema:
-{"thought":"short reasoning","action":"chat|tap|tap_coordinates|long_press|input_text|clear_text|paste_text|press_enter|scroll|swipe|global_action|open_app|open_settings|flashlight|volume|set_alarm|dial|open_sms|set_clipboard|wait|done","params":{},"requires_confirmation":false,"is_done":false,"message":"reply to user"}
+{"thought":"short reasoning","action":"chat|tap|tap_coordinates|long_press|input_text|clear_text|paste_text|press_enter|scroll|swipe|global_action|open_app|open_settings|flashlight|volume|set_alarm|dial|open_sms|read_notifications|reply_notification|set_clipboard|wait|done","params":{},"requires_confirmation":false,"is_done":false,"message":"reply to user"}
 
 CRITICAL CONVERSATION RULE:
 - If the user is greeting you, chatting casually, asking a general knowledge question, asking for advice/translation/coding/explanations, or anything that does NOT require operating apps on the phone:
@@ -171,6 +172,8 @@ Device control action params (use ONLY when the user asks to perform an action o
 - set_alarm: {"hour": 7, "minute": 30, "message": "Alarm"}
 - dial: {"phone": "+998901234567"}
 - open_sms: {"phone": "+998901234567", "body": "Text"}
+- read_notifications: {"app": "Telegram", "limit": 5} (app optional; returns redacted recent notifications without opening apps)
+- reply_notification: {"key": "<notification_key>", "text": "Reply text"} (replies directly via RemoteInput; requires confirmation)
 - set_clipboard: {"text": "copied text"}
 - wait: {"ms": 1000}
 - done / chat: {"message": "Final response"} (also set "is_done": true)
@@ -353,6 +356,7 @@ Safety Rule:
 
         val history = mutableListOf<String>()
         val recordedSteps = mutableListOf<AgentStepDecision>()
+        var lastNotificationsContext = ""
         val approvedProtectedPackages = mutableSetOf<String>()
         var lastUiSignature = ""
         var sameUiCount = 0
@@ -509,6 +513,10 @@ Safety Rule:
                     } else {
                         appendLine("Accessibility Service: OFF (reply normally as chat, or use direct system actions if requested).")
                     }
+                    if (lastNotificationsContext.isNotBlank()) {
+                        appendLine("Recent Notifications (redacted):")
+                        appendLine(lastNotificationsContext)
+                    }
                 }
 
                 val provider = llmRouter.activeProvider(step, requiresVision = usedVisionThisStep)
@@ -565,8 +573,29 @@ Safety Rule:
                     return needAccMsg
                 }
 
+                if (actionLower == "read_notifications") {
+                    if (!NotificationStore.isConnected.value && NotificationStore.recent.value.isEmpty()) {
+                        val setupMsg = if (isUz) {
+                            "Bildirishnomalarni o'qish uchun 'Sozlash' bo'limidan Bildirishnoma ruxsatini (Notification Access) yoqing."
+                        } else {
+                            "To read notifications, please enable Notification Access in the Setup tab."
+                        }
+                        recordStep(userGoal, step, setupMsg, actionLower, "NEEDS_SETUP", usedVisionThisStep)
+                        updateStatus(if (isUz) "Ruxsat kerak" else "Setup needed")
+                        return setupMsg
+                    }
+                    lastNotificationsContext = NotificationStore.formatForPrompt(
+                        appFilter = decision.stringParam("app"),
+                        limit = decision.intParam("limit") ?: 5
+                    )
+                    history.add("Step $step: read_notifications -> loaded")
+                    recordStep(userGoal, step, decision.thought.ifBlank { "Read notifications" }, actionLower, "OK", usedVisionThisStep)
+                    continue
+                }
+
                 if (cfg.safetyConfirmEnabled &&
-                    safetyGuardrail.isSensitiveAction(decision.thought, decision.params.toString(), decision.requiresConfirmation)
+                    (actionLower == "reply_notification" ||
+                        safetyGuardrail.isSensitiveAction(decision.thought, decision.params.toString(), decision.requiresConfirmation))
                 ) {
                     updateStatus(
                         if (isUz) "Tasdiqlash kutilmoqda..." else "Waiting for confirmation..."
@@ -781,7 +810,7 @@ Safety Rule:
 
     internal fun sanitizeStepForMacro(decision: AgentStepDecision): AgentStepDecision? {
         val actionLower = decision.action.lowercase()
-        if (actionLower in setOf("done", "chat", "error", "parse_error")) return null
+        if (actionLower in setOf("done", "chat", "error", "parse_error", "reply_notification")) return null
         val textParam = decision.stringParam("text")
         if (textParam != null) {
             val redacted = SensitiveDataRedactor.redact(textParam, isPasswordField = false, enabled = true)
@@ -883,6 +912,12 @@ Safety Rule:
                 d.stringParam("phone") ?: "",
                 d.stringParam("body") ?: d.stringParam("text") ?: ""
             )
+            "read_notifications" -> true
+            "reply_notification" -> {
+                val key = d.stringParam("key") ?: return false
+                val text = d.stringParam("text") ?: d.stringParam("message") ?: return false
+                NotificationStore.reply(key, text)
+            }
             "wait" -> {
                 val ms = (d.intParam("ms") ?: 1000).toLong().coerceIn(100L, 10_000L)
                 if (service != null) service.waitMs(ms) else delay(ms)

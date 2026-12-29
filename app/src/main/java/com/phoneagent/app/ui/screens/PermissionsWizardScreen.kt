@@ -56,7 +56,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.phoneagent.app.control.AgentAccessibilityService
 import com.phoneagent.app.overlay.OverlayHudService
+import com.phoneagent.app.system.NotificationStore
+import com.phoneagent.app.system.PhoneAgentVoiceInteractionService
 import com.phoneagent.app.ui.MainViewModel
+import androidx.compose.ui.platform.testTag
 
 @Composable
 fun PermissionsWizardScreen(vm: MainViewModel) {
@@ -66,6 +69,7 @@ fun PermissionsWizardScreen(vm: MainViewModel) {
 
     val accessibilityConnected by AgentAccessibilityService.isConnected.collectAsState()
     val overlayServiceActive by OverlayHudService.isRunningService.collectAsState()
+    val notificationConnected by NotificationStore.isConnected.collectAsState()
     val isListening by vm.voiceManager.isListening.collectAsState()
     val partialSpeech by vm.voiceManager.partialText.collectAsState()
 
@@ -94,6 +98,12 @@ fun PermissionsWizardScreen(vm: MainViewModel) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
                 PackageManager.PERMISSION_GRANTED
         } else true
+    }
+    val notifListenerEnabled = remember(refreshTick, notificationConnected) {
+        notificationConnected || NotificationStore.isListenerEnabledInSettings(context)
+    }
+    val isDefaultAssistant = remember(refreshTick) {
+        PhoneAgentVoiceInteractionService.isDefaultAssistant(context)
     }
 
     val micLauncher = rememberLauncherForActivityResult(
@@ -283,6 +293,61 @@ fun PermissionsWizardScreen(vm: MainViewModel) {
                         Text(if (isUz) "Bildirishnoma" else "Notifications")
                     }
                 }
+            }
+        }
+
+        PermissionStepCard(
+            title = if (isUz) "5. Bildirishnomalarni o'qish va javob berish" else "5. Notification Reader & Direct Reply",
+            description = if (isUz) "Ilovani ochmasdan oxirgi Telegram/SMS xabarlarni o'qish va javob yozish imkonini beradi (OTP/karta kodlari niqoblanadi)."
+            else "Lets PhoneAgent read recent redacted notifications and reply directly without opening apps.",
+            isGranted = notifListenerEnabled
+        ) {
+            Button(
+                onClick = {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                },
+                modifier = Modifier.testTag("open_notification_listener_button")
+            ) {
+                Text(if (isUz) "Bildirishnoma ruxsatini ochish" else "Open Notification Access")
+            }
+        }
+
+        PermissionStepCard(
+            title = if (isUz) "6. Standart Raqamli Yordamchi (Assistant)" else "6. Default Digital Assistant",
+            description = if (isUz) "Quvvat tugmasini bosib turganda yoki burchakdan surilganda PhoneAgent AI ochilishi uchun standart yordamchi qilib tanlang."
+            else "Choose PhoneAgent AI as your system digital assistant for power-button or corner-swipe launch.",
+            isGranted = isDefaultAssistant
+        ) {
+            Button(
+                onClick = {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)) }
+                },
+                modifier = Modifier.testTag("open_default_assistant_button")
+            ) {
+                Text(if (isUz) "Standart yordamchini tanlash" else "Choose Default Assistant")
+            }
+        }
+
+        ElevatedCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("quick_access_tip_card")
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = if (isUz) "Tezkor kirish: Quick Settings va Vidjet" else "Quick Access: Tile & Home Widget",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (isUz) {
+                        "Yuqori pardadan 'PhoneAgent' tugmasini qo'shing (1 bosishda yumaloq tugma) yoki bosh ekranga PhoneAgent AI vidjetini joylashtiring."
+                    } else {
+                        "Add the 'PhoneAgent' Quick Settings tile to toggle the bubble in 1 tap, or place the PhoneAgent AI widget on your home screen."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
