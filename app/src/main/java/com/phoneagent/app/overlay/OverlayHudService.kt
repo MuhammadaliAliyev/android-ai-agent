@@ -35,6 +35,7 @@ import androidx.core.app.NotificationCompat
 import com.phoneagent.app.MainActivity
 import com.phoneagent.app.R
 import com.phoneagent.app.agent.AgentOrchestrator
+import com.phoneagent.app.control.AgentAccessibilityService
 import com.phoneagent.app.data.SettingsRepository
 import com.phoneagent.app.safety.SafetyGuardrail
 import com.phoneagent.app.voice.VoiceManager
@@ -105,6 +106,12 @@ class OverlayHudService : Service() {
         startAsForeground()
         if (Settings.canDrawOverlays(this)) {
             setupFloatingViews()
+        }
+        AgentAccessibilityService.onBeforeScreenshotCapture = {
+            rootContainer?.post { rootContainer?.alpha = 0f }
+        }
+        AgentAccessibilityService.onAfterScreenshotCapture = {
+            rootContainer?.post { rootContainer?.alpha = 1f }
         }
         observeAgentAndVoiceState()
         _isRunningService.value = true
@@ -969,6 +976,8 @@ class OverlayHudService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        AgentAccessibilityService.onBeforeScreenshotCapture = null
+        AgentAccessibilityService.onAfterScreenshotCapture = null
         _isRunningService.value = false
         edgeSnapAnimator?.cancel()
         scope.cancel()

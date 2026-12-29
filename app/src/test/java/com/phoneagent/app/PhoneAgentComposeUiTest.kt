@@ -86,7 +86,7 @@ class PhoneAgentComposeUiTest {
     }
 
     @Test
-    fun chatHomeScreenDisplaysMicLiveButtonAndAcceptsCommandInput() {
+    fun chatHomeScreenDisplaysVisionThemeQuickControlsAndAcceptsInput() {
         val vm = createViewModel()
         composeRule.setContent {
             PhoneAgentTheme {
@@ -94,6 +94,10 @@ class PhoneAgentComposeUiTest {
             }
         }
 
+        composeRule.onNodeWithTag("theme_toggle_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("vision_mode_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_tuning_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_prompts_button").assertIsDisplayed()
         composeRule.onNodeWithTag("mic_button").assertIsDisplayed()
         composeRule.onNodeWithTag("live_mode_button").assertIsDisplayed()
         composeRule.onNodeWithTag("command_input").assertIsDisplayed()
@@ -102,13 +106,16 @@ class PhoneAgentComposeUiTest {
     }
 
     @Test
-    fun settingsScreenAllowsChangingMaxStepsPrivacyAndSttEngine() {
+    fun settingsScreenAllowsChangingVisionThemeMaxStepsPrivacyAndSttEngine() {
         val vm = createViewModel()
         composeRule.setContent {
             PhoneAgentTheme {
                 SettingsScreen(vm = vm)
             }
         }
+
+        composeRule.onNodeWithTag("vision_auto_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("vision_always_chip").performClick()
 
         composeRule.onNodeWithTag("max_steps_value").assertTextEquals("15")
         composeRule.onNodeWithTag("max_steps_plus").performClick()
@@ -117,9 +124,10 @@ class PhoneAgentComposeUiTest {
         composeRule.onNodeWithTag("max_steps_minus").performClick()
         composeRule.onNodeWithTag("max_steps_value").assertTextEquals("14")
 
-        composeRule.onNodeWithTag("redact_sensitive_switch").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("protect_banking_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("theme_dark_chip").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("stt_android_chip").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("stt_cloud_chip").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("redact_sensitive_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("protect_banking_switch").performScrollTo().assertIsDisplayed()
     }
 }

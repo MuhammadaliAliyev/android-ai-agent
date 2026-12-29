@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
@@ -33,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -42,6 +44,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -106,6 +109,7 @@ fun PermissionsWizardScreen(vm: MainViewModel) {
     }
 
     val completedCount = listOf(accessibilityConnected, overlayGranted, micGranted, batteryIgnored).count { it }
+    val supportsNativeVision = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
     Column(
         modifier = Modifier
@@ -123,12 +127,39 @@ fun PermissionsWizardScreen(vm: MainViewModel) {
 
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp)) {
-                Text(
-                    text = if (isUz) "Tayyorgarlik holati: $completedCount / 4"
-                    else "Readiness status: $completedCount / 4",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (isUz) "Tayyorgarlik holati: $completedCount / 4"
+                        else "Readiness status: $completedCount / 4",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (supportsNativeVision) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.RemoveRedEye,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Vision Ready",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 LinearProgressIndicator(
                     progress = { completedCount / 4f },
@@ -141,9 +172,9 @@ fun PermissionsWizardScreen(vm: MainViewModel) {
         }
 
         PermissionStepCard(
-            title = if (isUz) "1. Maxsus imkoniyatlar (Accessibility)" else "1. Accessibility Service",
-            description = if (isUz) "Ekrandagi tugmalarni ko'rish va avtomatik bosish uchun 'PhoneAgent Boshqaruv Tizimi'ni yoqing."
-            else "Allows PhoneAgent to read UI elements and perform taps/gestures across apps.",
+            title = if (isUz) "1. Maxsus imkoniyatlar & Vision" else "1. Accessibility & Vision Engine",
+            description = if (isUz) "Ekrandagi tugmalarni ko'rish, Set-of-Mark skrinshot olish va avtomatik bosish uchun 'PhoneAgent Boshqaruv Tizimi'ni yoqing."
+            else "Allows PhoneAgent to read UI elements, capture Set-of-Mark Vision screenshots, and perform gestures across apps.",
             isGranted = accessibilityConnected
         ) {
             Button(onClick = {
@@ -190,8 +221,8 @@ fun PermissionsWizardScreen(vm: MainViewModel) {
 
         PermissionStepCard(
             title = if (isUz) "3. Mikrofon va Ovozli boshqaruv" else "3. Microphone & Voice Control",
-            description = if (isUz) "O'zbek va ingliz tillarida ovozli buyruq berish uchun mikrofon ruxsatini yoqing."
-            else "Required for Uzbek & English voice commands both inside the app and from the floating bubble.",
+            description = if (isUz) "O'zbek va ingliz tillarida ovozli buyruq hamda Gemini Live suhbat uchun mikrofon ruxsatini yoqing."
+            else "Required for Uzbek & English voice commands and continuous Live Voice conversation.",
             isGranted = micGranted
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

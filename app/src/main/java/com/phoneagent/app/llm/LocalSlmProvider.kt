@@ -30,7 +30,11 @@ class LocalSlmProvider @Inject constructor(
     private val _lastTokensPerSec = MutableStateFlow(0f)
     val lastTokensPerSec: StateFlow<Float> = _lastTokensPerSec
 
-    override suspend fun generateNextAction(systemPrompt: String, userPrompt: String): Result<String> =
+    override suspend fun generateNextAction(
+        systemPrompt: String,
+        userPrompt: String,
+        imageBase64Jpeg: String?
+    ): Result<String> =
         withContext(Dispatchers.Default) {
             runCatching {
                 val cfg = settingsRepo.settings.value

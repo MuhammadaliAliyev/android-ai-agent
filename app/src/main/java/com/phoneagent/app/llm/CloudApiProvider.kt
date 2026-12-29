@@ -28,7 +28,11 @@ class CloudApiProvider @Inject constructor(
     private val mediaType = "application/json; charset=utf-8".toMediaType()
     private val json = Json { ignoreUnknownKeys = true }
 
-    override suspend fun generateNextAction(systemPrompt: String, userPrompt: String): Result<String> =
+    override suspend fun generateNextAction(
+        systemPrompt: String,
+        userPrompt: String,
+        imageBase64Jpeg: String?
+    ): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val cfg = settingsRepo.settings.value
@@ -40,8 +44,23 @@ class CloudApiProvider @Inject constructor(
                 val model = cfg.cloudModelName.ifBlank { "gemini-2.5-flash" }
 
                 when (cfg.cloudProvider) {
-                    CloudProviderType.GEMINI -> callGemini(cfg.apiKey, model, cfg.temperature, systemPrompt, userPrompt)
-                    CloudProviderType.OPENAI_COMPATIBLE -> callOpenAi(cfg.baseUrl, cfg.apiKey, model, cfg.temperature, systemPrompt, userPrompt)
+                    CloudProviderType.GEMINI -> callGemini(
+                        apiKey = cfg.apiKey,
+                        model = model,
+                        temperature = cfg.temperature,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        imageBase64Jpeg = imageBase64Jpeg
+                    )
+                    CloudProviderType.OPENAI_COMPATIBLE -> callOpenAiWithVisionFallback(
+                        baseUrl = cfg.baseUrl,
+                        apiKey = cfg.apiKey,
+                        model = model,
+                        temperature = cfg.temperature,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        imageBase64Jpeg = imageBase64Jpeg
+                    )
                 }
             }
         }
@@ -56,7 +75,8 @@ class CloudApiProvider @Inject constructor(
         model: String,
         temperature: Float,
         systemPrompt: String,
-        userPrompt: String
+        userPrompt: String,
+        imageBase64Jpeg: String?
     ): String {
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
         val bodyJson = buildJsonObject {
@@ -70,6 +90,14 @@ class CloudApiProvider @Inject constructor(
                     put("role", JsonPrimitive("user"))
                     put("parts", buildJsonArray {
                         add(buildJsonObject { put("text", JsonPrimitive(userPrompt)) })
+                        if (!imageBase64Jpeg.isNullOrBlank()) {
+                            add(buildJsonObject {
+                                put("inlineData", buildJsonObject {
+                                    put("mimeType", JsonPrimitive("image/jpeg"))
+                                    put("data", JsonPrimitive(imageBase64Jpeg))
+                                })
+                            })
+                        }
                     })
                 })
             })
@@ -91,13 +119,34 @@ class CloudApiProvider @Inject constructor(
         }
     }
 
+    private fun callOpenAiWithVisionFallback(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        temperature: Float,
+        systemPrompt: String,
+        userPrompt: String,
+        imageBase64Jpeg: String?
+    ): String {
+        if (imageBase64Jpeg.isNullOrBlank()) {
+            return callOpenAi(baseUrl, apiKey, model, temperature, systemPrompt, userPrompt, null)
+        }
+        return runCatching {
+            callOpenAi(baseUrl, apiKey, model, temperature, systemPrompt, userPrompt, imageBase64Jpeg)
+        }.getOrElse {
+            // Automatic fallback if user selected a text-only OpenRouter/Groq model that doesn't support image_url
+            callOpenAi(baseUrl, apiKey, model, temperature, systemPrompt, userPrompt, null)
+        }
+    }
+
     private fun callOpenAi(
         baseUrl: String,
         apiKey: String,
         model: String,
         temperature: Float,
         systemPrompt: String,
-        userPrompt: String
+        userPrompt: String,
+        imageBase64Jpeg: String?
     ): String {
         val cleanBase = baseUrl.trimEnd('/').ifBlank { "https://openrouter.ai/api/v1" }
         val url = "$cleanBase/chat/completions"
@@ -111,7 +160,22 @@ class CloudApiProvider @Inject constructor(
                 })
                 add(buildJsonObject {
                     put("role", JsonPrimitive("user"))
-                    put("content", JsonPrimitive(userPrompt))
+                    if (imageBase64Jpeg.isNullOrBlank()) {
+                        put("content", JsonPrimitive(userPrompt))
+                    } else {
+                        put("content", buildJsonArray {
+                            add(buildJsonObject {
+                                put("type", JsonPrimitive("text"))
+                                put("text", JsonPrimitive(userPrompt))
+                            })
+                            add(buildJsonObject {
+                                put("type", JsonPrimitive("image_url"))
+                                put("image_url", buildJsonObject {
+                                    put("url", JsonPrimitive("data:image/jpeg;base64,$imageBase64Jpeg"))
+                                })
+                            })
+                        })
+                    }
                 })
             })
         }.toString()

@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -32,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import com.phoneagent.app.control.AgentAccessibilityService
 import com.phoneagent.app.overlay.OverlayHudService
 import com.phoneagent.app.ui.MainViewModel
@@ -53,10 +55,12 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
 
         setContent {
-            PhoneAgentTheme {
-                val settings by vm.settings.collectAsState()
+            val settings by vm.settings.collectAsState()
+            PhoneAgentTheme(themeMode = settings.themeMode) {
                 val isUz = settings.language == "uz"
                 val accessibilityConnected by AgentAccessibilityService.isConnected.collectAsState()
+                val isRunning by vm.isRunning.collectAsState()
+                val isLiveMode by vm.isLiveMode.collectAsState()
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
                 val overlayMicPermissionLauncher = rememberLauncherForActivityResult(
@@ -82,7 +86,17 @@ class MainActivity : ComponentActivity() {
                             NavigationBarItem(
                                 selected = selectedTab == 0,
                                 onClick = { selectedTab = 0 },
-                                icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null) },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (isRunning || isLiveMode) {
+                                                Badge(containerColor = Color(0xFF10B981))
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null)
+                                    }
+                                },
                                 label = { Text(if (isUz) "Yordamchi" else "Agent") }
                             )
                             NavigationBarItem(
@@ -117,20 +131,22 @@ class MainActivity : ComponentActivity() {
                     }
                 ) { padding ->
                     Box(modifier = Modifier.padding(padding)) {
-                        when (selectedTab) {
-                            0 -> ChatHomeScreen(
-                                vm = vm,
-                                onNavigateToTab = { tab -> selectedTab = tab }
-                            )
-                            1 -> PermissionsWizardScreen(vm = vm)
-                            2 -> SettingsScreen(vm = vm)
-                            3 -> ActionLogsScreen(
-                                vm = vm,
-                                onRunGoalAgain = { goal ->
-                                    selectedTab = 0
-                                    vm.submitGoal(goal)
-                                }
-                            )
+                        Crossfade(targetState = selectedTab, label = "tab_crossfade") { tab ->
+                            when (tab) {
+                                0 -> ChatHomeScreen(
+                                    vm = vm,
+                                    onNavigateToTab = { nextTab -> selectedTab = nextTab }
+                                )
+                                1 -> PermissionsWizardScreen(vm = vm)
+                                2 -> SettingsScreen(vm = vm)
+                                3 -> ActionLogsScreen(
+                                    vm = vm,
+                                    onRunGoalAgain = { goal ->
+                                        selectedTab = 0
+                                        vm.submitGoal(goal)
+                                    }
+                                )
+                            }
                         }
                     }
                 }

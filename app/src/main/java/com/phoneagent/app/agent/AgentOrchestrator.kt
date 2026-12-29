@@ -1,12 +1,15 @@
 package com.phoneagent.app.agent
 
 import com.phoneagent.app.control.AgentAccessibilityService
+import com.phoneagent.app.control.AnnotatedVisionFrame
+import com.phoneagent.app.control.SetOfMarkAnnotator
 import com.phoneagent.app.control.SystemActionHandler
 import com.phoneagent.app.data.ActionLogDao
 import com.phoneagent.app.data.ActionLogEntity
 import com.phoneagent.app.data.ChatMessageDao
 import com.phoneagent.app.data.ChatMessageEntity
 import com.phoneagent.app.data.SettingsRepository
+import com.phoneagent.app.data.VisionMode
 import com.phoneagent.app.llm.AgentStepDecision
 import com.phoneagent.app.llm.HybridLlmRouter
 import com.phoneagent.app.llm.StrictActionParser
@@ -33,6 +36,7 @@ data class TraceItem(
     val thought: String,
     val action: String,
     val status: String,
+    val usedVision: Boolean = false,
     val timestamp: Long = System.currentTimeMillis()
 )
 
@@ -63,6 +67,9 @@ class AgentOrchestrator @Inject constructor(
 
     private val _isLiveMode = MutableStateFlow(false)
     val isLiveMode: StateFlow<Boolean> = _isLiveMode
+
+    private val _isVisionActive = MutableStateFlow(false)
+    val isVisionActive: StateFlow<Boolean> = _isVisionActive
 
     private val _currentGoal = MutableStateFlow("")
     val currentGoal: StateFlow<String> = _currentGoal
@@ -97,7 +104,11 @@ class AgentOrchestrator @Inject constructor(
     @Volatile
     private var stopRequested = false
 
-    private fun buildSystemPrompt(langCode: String, accessibilityAvailable: Boolean): String {
+    private fun buildSystemPrompt(
+        langCode: String,
+        accessibilityAvailable: Boolean,
+        hasVisionImage: Boolean
+    ): String {
         val replyLang = if (langCode == "uz") "Uzbek (O'zbek tilida)" else "English"
         val modeNote = if (accessibilityAvailable) {
             "Phone screen control (Accessibility Service) IS ENABLED."
@@ -105,9 +116,20 @@ class AgentOrchestrator @Inject constructor(
             "Phone screen control (Accessibility Service) is currently OFF. You can STILL chat naturally and answer any question, or execute direct system actions (open_app, open_settings, flashlight, volume, set_alarm, dial, open_sms)."
         }
 
+        val visionNote = if (hasVisionImage) {
+            """
+VISION (SET-OF-MARK) SCREENSHOT ATTACHED:
+- An annotated screenshot of the current phone screen is attached.
+- Interactive elements have colored boxes and numeric badges (1, 2, 3...) matching `id` in Visible UI Elements.
+- Prefer `tap` / `input_text` with `{"node_id": <badge_number>}` when a numbered badge covers your target.
+- If a visual icon, canvas item, WebView button, or photo has NO badge, use `tap_coordinates` with exact pixel `{"x": <px>, "y": <px>}` matching the Screen Resolution.
+""".trimIndent()
+        } else ""
+
         return """
 You are PhoneAgent AI, a friendly, smart conversational assistant AND autonomous Android controller.
 $modeNote
+$visionNote
 Always reply naturally in $replyLang.
 
 Return a valid JSON object matching this schema:
@@ -144,9 +166,6 @@ Safety Rule:
 """.trimIndent()
     }
 
-    /**
-     * Toggles Gemini Live hands-free continuous voice conversation mode.
-     */
     fun toggleLiveMode() {
         if (_isLiveMode.value) {
             stopLiveMode()
@@ -178,10 +197,6 @@ Safety Rule:
         }
     }
 
-    /**
-     * Barge-in helper: if the AI is speaking during Live Mode and user taps mic/orb,
-     * immediately cut off TTS and start listening to the user.
-     */
     fun interruptAndListenInLiveMode() {
         if (!_isLiveMode.value) {
             startLiveMode()
@@ -216,7 +231,6 @@ Safety Rule:
             },
             onError = { _ ->
                 if (!_isLiveMode.value || _isRunning.value) return@startListening
-                // Gently retry listening in Live Mode after a short pause instead of dying on brief silence
                 orchestratorScope.launch {
                     delay(1200)
                     if (_isLiveMode.value && !_isRunning.value) {
@@ -236,10 +250,6 @@ Safety Rule:
         return normalized in exitPhrases
     }
 
-    /**
-     * Launches a prompt (either casual chat or multi-step phone control) inside the
-     * application-scoped [orchestratorScope] so it survives leaving MainActivity.
-     */
     fun startTask(userGoal: String, onStarted: (() -> Unit)? = null) {
         val cleanGoal = userGoal.trim()
         if (cleanGoal.isEmpty() || _isRunning.value) return
@@ -299,6 +309,7 @@ Safety Rule:
     fun stop() {
         stopRequested = true
         _isLiveMode.value = false
+        _isVisionActive.value = false
         safetyGuardrail.resolve(false)
         activeJob?.cancel()
         activeJob = null
@@ -320,6 +331,7 @@ Safety Rule:
 
         stopRequested = false
         _isRunning.value = true
+        _isVisionActive.value = false
         _currentGoal.value = userGoal
         _currentStep.value = 0
         _trace.value = emptyList()
@@ -343,10 +355,10 @@ Safety Rule:
                 _currentStep.value = step
 
                 val service = AgentAccessibilityService.instance
-                val sysPrompt = buildSystemPrompt(cfg.language, accessibilityAvailable = service != null)
-
                 val uiJson: String
                 val pkg: String
+                var visionFrame: AnnotatedVisionFrame? = null
+
                 if (service != null) {
                     updateStatus(
                         if (isUz) "$step/$maxSteps • Ekran kuzatilmoqda..." else "Step $step/$maxSteps • Observing..."
@@ -398,14 +410,64 @@ Safety Rule:
                         updateStatus(if (isUz) "To'xtatildi" else "Aborted")
                         return abortMsg
                     }
+
+                    // Smart Vision (Set-of-Mark) decision
+                    val inOwnAppChat = pkg == "com.phoneagent.app" && step == 1
+                    val wantVision = when (cfg.visionMode) {
+                        VisionMode.OFF -> false
+                        VisionMode.ALWAYS -> !inOwnAppChat || SetOfMarkAnnotator.shouldTriggerAutoVision(
+                            userGoal = userGoal,
+                            nodes = emptyList(),
+                            sameUiCount = 0
+                        ) && userGoalMentionsScreen(userGoal)
+                        VisionMode.AUTO_FALLBACK -> {
+                            if (inOwnAppChat) {
+                                userGoalMentionsScreen(userGoal)
+                            } else {
+                                SetOfMarkAnnotator.shouldTriggerAutoVision(
+                                    userGoal = userGoal,
+                                    nodes = service.getLastCompactNodes(),
+                                    sameUiCount = sameUiCount
+                                )
+                            }
+                        }
+                    }
+
+                    if (wantVision) {
+                        _isVisionActive.value = true
+                        updateStatus(
+                            if (isUz) "$step/$maxSteps • 👁 Vision skrinshot olinmoqda..."
+                            else "Step $step/$maxSteps • 👁 Capturing Vision..."
+                        )
+                        visionFrame = service.captureAnnotatedVisionFrame(
+                            redactPasswords = cfg.redactSensitiveData
+                        )
+                    } else {
+                        _isVisionActive.value = false
+                    }
                 } else {
                     uiJson = "[]"
                     pkg = ""
+                    _isVisionActive.value = false
                 }
 
-                updateStatus(
-                    if (isUz) "AI javob tayyorlamoqda..." else "AI is thinking..."
+                val usedVisionThisStep = visionFrame != null
+                _isVisionActive.value = usedVisionThisStep
+                val sysPrompt = buildSystemPrompt(
+                    langCode = cfg.language,
+                    accessibilityAvailable = service != null,
+                    hasVisionImage = usedVisionThisStep
                 )
+
+                updateStatus(
+                    if (usedVisionThisStep) {
+                        if (isUz) "$step/$maxSteps • 👁 Vision AI tahlil qilmoqda..."
+                        else "Step $step/$maxSteps • 👁 Vision AI analyzing..."
+                    } else {
+                        if (isUz) "AI javob tayyorlamoqda..." else "AI is thinking..."
+                    }
+                )
+
                 val userPrompt = buildString {
                     if (conversationSummary.isNotBlank()) {
                         appendLine("Previous Conversation:")
@@ -414,10 +476,19 @@ Safety Rule:
                     appendLine("User Message / Goal: $userGoal")
                     appendLine("Step: $step of $maxSteps")
                     if (service != null) {
+                        val (screenW, screenH) = service.getScreenSize()
                         appendLine("Current Foreground App: ${pkg.ifBlank { "unknown" }}")
+                        if (screenW > 0 && screenH > 0) {
+                            appendLine("Screen Resolution: ${screenW}x${screenH} px")
+                        }
+                        if (visionFrame != null) {
+                            appendLine(
+                                "Set-of-Mark Vision Attached: ${visionFrame.markedNodesCount} numbered badges drawn (original ${visionFrame.originalWidth}x${visionFrame.originalHeight})."
+                            )
+                        }
                         appendLine("Recent Action History: ${history.takeLast(5).joinToString(" | ").ifBlank { "none" }}")
                         if (sameUiCount >= 1) {
-                            appendLine("WARNING: Screen did not change after the previous action. Try press_enter, scroll, tap_coordinates, or open_app.")
+                            appendLine("WARNING: Screen did not change after the previous action. Inspect the Vision screenshot or try press_enter, scroll, tap_coordinates, or open_app.")
                         }
                         appendLine("Visible UI Elements: ${uiJson.take(6500)}")
                     } else {
@@ -425,16 +496,18 @@ Safety Rule:
                     }
                 }
 
-                val provider = llmRouter.activeProvider(step)
-                val rawResp = provider.generateNextAction(sysPrompt, userPrompt)
-                    .getOrElse { err ->
-                        val errMsg = err.message ?: "LLM error"
-                        recordStep(userGoal, step, errMsg, "error", "FAILED")
-                        updateStatus(if (isUz) "Xatolik" else "Error")
-                        return if (isUz) "AI xatosi: $errMsg" else "AI Error: $errMsg"
-                    }
+                val provider = llmRouter.activeProvider(step, requiresVision = usedVisionThisStep)
+                val rawResp = provider.generateNextAction(
+                    systemPrompt = sysPrompt,
+                    userPrompt = userPrompt,
+                    imageBase64Jpeg = visionFrame?.base64Jpeg
+                ).getOrElse { err ->
+                    val errMsg = err.message ?: "LLM error"
+                    recordStep(userGoal, step, errMsg, "error", "FAILED", usedVisionThisStep)
+                    updateStatus(if (isUz) "Xatolik" else "Error")
+                    return if (isUz) "AI xatosi: $errMsg" else "AI Error: $errMsg"
+                }
 
-                // Gracefully accept both structured JSON actions AND natural conversational chat replies!
                 val parsed = StrictActionParser.parseOrChatFallback(rawResp)
                 if (parsed.isFailure) {
                     recordStep(
@@ -442,7 +515,8 @@ Safety Rule:
                         step,
                         "Invalid JSON: ${parsed.exceptionOrNull()?.message}",
                         "parse_error",
-                        "RETRY"
+                        "RETRY",
+                        usedVisionThisStep
                     )
                     continue
                 }
@@ -454,19 +528,18 @@ Safety Rule:
                         ?: decision.thought.takeIf { it.isNotBlank() }
                         ?: if (isUz) "Vazifa bajarildi." else "Task completed."
                     val logAction = if (actionLower == "chat") "chat" else "done"
-                    recordStep(userGoal, step, decision.thought.ifBlank { doneText.take(120) }, logAction, "OK")
+                    recordStep(userGoal, step, decision.thought.ifBlank { doneText.take(120) }, logAction, "OK", usedVisionThisStep)
                     updateStatus(if (isUz) "Tayyor ✓" else "Done ✓")
                     return doneText
                 }
 
-                // If the AI requested a screen-level UI action while Accessibility Service is disabled, explain politely
                 if (service == null && requiresAccessibilityService(actionLower)) {
                     val needAccMsg = if (isUz) {
                         "Bu buyruqni ekranda bajarish uchun Maxsus imkoniyatlar (Accessibility Service) kerak. 'Sozlash' bo'limidan yoqing."
                     } else {
                         "This phone action requires Accessibility Service. Please enable it in the Setup tab."
                     }
-                    recordStep(userGoal, step, needAccMsg, actionLower, "NEEDS_SETUP")
+                    recordStep(userGoal, step, needAccMsg, actionLower, "NEEDS_SETUP", usedVisionThisStep)
                     updateStatus(if (isUz) "Ruxsat kerak" else "Setup needed")
                     return needAccMsg
                 }
@@ -479,7 +552,7 @@ Safety Rule:
                     )
                     val approved = safetyGuardrail.requestUserApproval("${decision.action}: ${decision.thought}")
                     if (!approved) {
-                        recordStep(userGoal, step, decision.thought, decision.action, "CANCELLED")
+                        recordStep(userGoal, step, decision.thought, decision.action, "CANCELLED", usedVisionThisStep)
                         updateStatus(if (isUz) "Bekor qilindi" else "Cancelled")
                         return if (isUz) "Amal foydalanuvchi tomonidan bekor qilindi." else "Action cancelled by user."
                     }
@@ -489,9 +562,8 @@ Safety Rule:
                 val ok = executeDecision(service, decision)
                 val status = if (ok) "OK" else "FAILED"
                 history.add("Step $step: ${decision.action}(${decision.params}) -> $status")
-                recordStep(userGoal, step, decision.thought, decision.action, status)
+                recordStep(userGoal, step, decision.thought, decision.action, status, usedVisionThisStep)
 
-                // If Accessibility is off and a direct system intent succeeded, return completion right away
                 if (service == null && ok && actionLower != "wait") {
                     val directDone = decision.message?.takeIf { it.isNotBlank() }
                         ?: decision.thought.takeIf { it.isNotBlank() }
@@ -514,8 +586,18 @@ Safety Rule:
             return if (isUz) "To'xtatildi." else "Cancelled."
         } finally {
             _isRunning.value = false
+            _isVisionActive.value = false
             _currentStep.value = 0
         }
+    }
+
+    private fun userGoalMentionsScreen(goal: String): Boolean {
+        val lower = goal.lowercase()
+        val keywords = listOf(
+            "ekranda", "ekranga", "rasm", "skrinshot", "screenshot",
+            "on screen", "look at", "describe screen", "what do you see"
+        )
+        return keywords.any { lower.contains(it) }
     }
 
     private fun requiresAccessibilityService(actionLower: String): Boolean {
@@ -533,9 +615,13 @@ Safety Rule:
             }
             "tap_coordinates" -> {
                 val s = service ?: return false
-                val x = d.intParam("x")?.toFloat() ?: return false
-                val y = d.intParam("y")?.toFloat() ?: return false
-                s.tapCoordinates(x, y)
+                val rawX = d.intParam("x") ?: return false
+                val rawY = d.intParam("y") ?: return false
+                val isNormalized = d.booleanParam("normalized") == true
+                val (sw, sh) = s.getScreenSize()
+                val finalX = if (isNormalized && sw > 0) (rawX / 1000f) * sw else rawX.toFloat()
+                val finalY = if (isNormalized && sh > 0) (rawY / 1000f) * sh else rawY.toFloat()
+                s.tapCoordinates(finalX, finalY)
             }
             "long_press" -> {
                 val s = service ?: return false
@@ -609,14 +695,22 @@ Safety Rule:
         OverlayHudService.statusFlow.value = status
     }
 
-    private suspend fun recordStep(goal: String, step: Int, thought: String, action: String, status: String) {
-        _trace.value = _trace.value + TraceItem(step, thought, action, status)
+    private suspend fun recordStep(
+        goal: String,
+        step: Int,
+        thought: String,
+        action: String,
+        status: String,
+        usedVision: Boolean = false
+    ) {
+        _trace.value = _trace.value + TraceItem(step, thought, action, status, usedVision)
+        val actionLabel = if (usedVision && action != "chat") "$action [👁]" else action
         actionLogDao.insert(
             ActionLogEntity(
                 userGoal = goal,
                 stepNumber = step,
                 thought = thought,
-                action = action,
+                action = actionLabel,
                 status = status
             )
         )

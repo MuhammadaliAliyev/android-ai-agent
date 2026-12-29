@@ -9,6 +9,8 @@ import com.phoneagent.app.data.ActionLogDao
 import com.phoneagent.app.data.AgentSettings
 import com.phoneagent.app.data.AiMode
 import com.phoneagent.app.data.SettingsRepository
+import com.phoneagent.app.data.ThemeMode
+import com.phoneagent.app.data.VisionMode
 import com.phoneagent.app.llm.CloudApiProvider
 import com.phoneagent.app.llm.LocalSlmProvider
 import com.phoneagent.app.safety.PendingConfirmation
@@ -36,6 +38,7 @@ class MainViewModel @Inject constructor(
     val settings: StateFlow<AgentSettings> = settingsRepo.settings
     val isRunning: StateFlow<Boolean> = orchestrator.isRunning
     val isLiveMode: StateFlow<Boolean> = orchestrator.isLiveMode
+    val isVisionActive: StateFlow<Boolean> = orchestrator.isVisionActive
     val currentStep: StateFlow<Int> = orchestrator.currentStep
     val currentGoal: StateFlow<String> = orchestrator.currentGoal
     val statusMessage: StateFlow<String> = orchestrator.statusMessage
@@ -86,6 +89,28 @@ class MainViewModel @Inject constructor(
     }
 
     fun setAiMode(mode: AiMode) = settingsRepo.update { it.copy(aiMode = mode) }
+
+    fun cycleVisionMode() {
+        settingsRepo.update {
+            val next = when (it.visionMode) {
+                VisionMode.AUTO_FALLBACK -> VisionMode.ALWAYS
+                VisionMode.ALWAYS -> VisionMode.OFF
+                VisionMode.OFF -> VisionMode.AUTO_FALLBACK
+            }
+            it.copy(visionMode = next)
+        }
+    }
+
+    fun cycleThemeMode() {
+        settingsRepo.update {
+            val next = when (it.themeMode) {
+                ThemeMode.SYSTEM -> ThemeMode.DARK
+                ThemeMode.DARK -> ThemeMode.LIGHT
+                ThemeMode.LIGHT -> ThemeMode.SYSTEM
+            }
+            it.copy(themeMode = next)
+        }
+    }
 
     fun toggleLanguage() {
         settingsRepo.update {

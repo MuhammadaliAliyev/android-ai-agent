@@ -15,7 +15,6 @@ import com.phoneagent.app.llm.HybridLlmRouter
 import com.phoneagent.app.llm.LlmProvider
 import com.phoneagent.app.llm.StrictActionParser
 import com.phoneagent.app.safety.SafetyGuardrail
-import com.phoneagent.app.voice.VoiceManager
 import com.phoneagent.app.voice.WavAudioRecorder
 import io.mockk.every
 import io.mockk.mockk
@@ -55,7 +54,7 @@ class ChatAndLiveVoiceV22Test {
             override suspend fun clearAll() {}
         }
         val router = mockk<HybridLlmRouter> {
-            every { activeProvider(any()) } returns provider
+            every { activeProvider(any(), any()) } returns provider
         }
         return AgentOrchestrator(
             llmRouter = router,
@@ -78,7 +77,6 @@ class ChatAndLiveVoiceV22Test {
         assertEquals("done", decision.action)
         assertEquals(raw, decision.message)
 
-        // Broken truncated JSON should still fail so orchestrator retries
         val brokenJson = """{"thought":"Tap","action":"tap","params":{"node_id":"""
         assertTrue(StrictActionParser.parseOrChatFallback(brokenJson).isFailure)
     }
@@ -87,7 +85,11 @@ class ChatAndLiveVoiceV22Test {
     fun casualChatWorksEvenWhenAccessibilityServiceIsDisabled() = runBlocking {
         val chatProvider = object : LlmProvider {
             override val name: String = "ChatLLM"
-            override suspend fun generateNextAction(systemPrompt: String, userPrompt: String): Result<String> =
+            override suspend fun generateNextAction(
+                systemPrompt: String,
+                userPrompt: String,
+                imageBase64Jpeg: String?
+            ): Result<String> =
                 Result.success("Va alaykum assalom! Men PhoneAgent AI yordamchisiman.")
         }
 
@@ -103,7 +105,11 @@ class ChatAndLiveVoiceV22Test {
 
         val flashProvider = object : LlmProvider {
             override val name: String = "FlashLLM"
-            override suspend fun generateNextAction(systemPrompt: String, userPrompt: String): Result<String> =
+            override suspend fun generateNextAction(
+                systemPrompt: String,
+                userPrompt: String,
+                imageBase64Jpeg: String?
+            ): Result<String> =
                 Result.success("""{"thought":"Chiroqni yoqaman","action":"flashlight","params":{"enable":true},"is_done":false,"message":"Chiroq yoqildi!"}""")
         }
         val orch1 = buildOrchestratorWithoutAccessibility(flashProvider, sysActions)
@@ -113,7 +119,11 @@ class ChatAndLiveVoiceV22Test {
 
         val tapProvider = object : LlmProvider {
             override val name: String = "TapLLM"
-            override suspend fun generateNextAction(systemPrompt: String, userPrompt: String): Result<String> =
+            override suspend fun generateNextAction(
+                systemPrompt: String,
+                userPrompt: String,
+                imageBase64Jpeg: String?
+            ): Result<String> =
                 Result.success("""{"thought":"Tugmani bosaman","action":"tap","params":{"node_id":4},"is_done":false}""")
         }
         val orch2 = buildOrchestratorWithoutAccessibility(tapProvider)
@@ -125,7 +135,11 @@ class ChatAndLiveVoiceV22Test {
     fun liveExitPhrasesAndWavEncodingAndSttSettingsWorkCorrectly() {
         val dummyProvider = object : LlmProvider {
             override val name: String = "Dummy"
-            override suspend fun generateNextAction(systemPrompt: String, userPrompt: String): Result<String> =
+            override suspend fun generateNextAction(
+                systemPrompt: String,
+                userPrompt: String,
+                imageBase64Jpeg: String?
+            ): Result<String> =
                 Result.success("ok")
         }
         val orch = buildOrchestratorWithoutAccessibility(dummyProvider)
@@ -134,18 +148,15 @@ class ChatAndLiveVoiceV22Test {
         assertTrue(orch.isLiveExitPhrase("STOP"))
         assertFalse(orch.isLiveExitPhrase("Telegramni och"))
 
-        // Verify RIFF/WAVE encoding
         val pcm = ByteArray(640) { 1 }
         val wav = WavAudioRecorder.encodePcmToWav(pcm)
         assertEquals(44 + 640, wav.size)
         assertEquals("RIFF", String(wav, 0, 4, Charsets.US_ASCII))
         assertEquals("WAVE", String(wav, 8, 4, Charsets.US_ASCII))
 
-        // Verify RMS calculation
         val loud = ShortArray(100) { 2000 }
         assertTrue(WavAudioRecorder.computeRms(loud, 100) > 1900.0)
 
-        // Verify STT Engine persistence
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val prefs = ctx.getSharedPreferences("stt_test_prefs", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()

@@ -2,6 +2,9 @@ package com.phoneagent.app.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -10,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,15 +45,26 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -59,17 +74,23 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -77,9 +98,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -99,22 +123,34 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.phoneagent.app.agent.ChatMessage
 import com.phoneagent.app.agent.TraceItem
 import com.phoneagent.app.control.AgentAccessibilityService
+import com.phoneagent.app.data.AgentSettings
 import com.phoneagent.app.data.AiMode
+import com.phoneagent.app.data.SttEngine
+import com.phoneagent.app.data.ThemeMode
+import com.phoneagent.app.data.VisionMode
 import com.phoneagent.app.overlay.OverlayHudService
 import com.phoneagent.app.ui.MainViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ChatHomeScreen(
     vm: MainViewModel,
     onNavigateToTab: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val settings by vm.settings.collectAsState()
     val isUz = settings.language == "uz"
 
     val isRunning by vm.isRunning.collectAsState()
     val isLiveMode by vm.isLiveMode.collectAsState()
+    val isVisionActive by vm.isVisionActive.collectAsState()
     val currentStep by vm.currentStep.collectAsState()
     val statusMessage by vm.statusMessage.collectAsState()
     val trace by vm.trace.collectAsState()
@@ -135,6 +171,17 @@ fun ChatHomeScreen(
     var micPermissionDeniedBanner by remember { mutableStateOf(false) }
     var pendingLiveStartAfterPermission by remember { mutableStateOf(false) }
     var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var showQuickPromptsSheet by remember { mutableStateOf(false) }
+    var showQuickTuningSheet by remember { mutableStateOf(false) }
+    var copiedMsgId by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(copiedMsgId) {
+        if (copiedMsgId != null) {
+            delay(1600)
+            copiedMsgId = null
+        }
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -151,21 +198,33 @@ fun ChatHomeScreen(
     }
 
     val listState = rememberLazyListState()
-    val hasActionTrace = trace.any { it.action != "chat" }
-    LaunchedEffect(conversation.size, trace.size, isRunning) {
+    val actionTrace = remember(trace) { trace.filter { it.action != "chat" } }
+    val hasActionTrace = actionTrace.isNotEmpty()
+    val showScrollToBottom by remember {
+        derivedStateOf { listState.canScrollForward && conversation.size > 2 }
+    }
+
+    LaunchedEffect(conversation.size, actionTrace.size, isRunning) {
         val totalItems = conversation.size + (if (hasActionTrace || isRunning) 1 else 0)
         if (totalItems > 0) {
             listState.animateScrollToItem(totalItems - 1)
         }
     }
 
-    val handleRecognizedSpeech: (String) -> Unit = { recognized ->
-        if (settings.autoSendVoice) {
-            input = ""
+    val dispatchGoal: (String) -> Unit = { rawGoal ->
+        val clean = rawGoal.trim()
+        if (clean.isNotEmpty() && !isRunning) {
             if (settings.floatingBubbleEnabled && Settings.canDrawOverlays(context)) {
                 OverlayHudService.sendAction(context, OverlayHudService.ACTION_SHOW_BUBBLE)
             }
-            vm.submitGoal(recognized)
+            vm.submitGoal(clean)
+        }
+    }
+
+    val handleRecognizedSpeech: (String) -> Unit = { recognized ->
+        if (settings.autoSendVoice) {
+            input = ""
+            dispatchGoal(recognized)
         } else {
             input = recognized
         }
@@ -214,6 +273,37 @@ fun ChatHomeScreen(
         }
     }
 
+    // Clear chat confirmation dialog
+    if (showClearConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirmDialog = false },
+            title = { Text(if (isUz) "Suhbatni tozalash" else "Clear Conversation") },
+            text = {
+                Text(
+                    if (isUz) "Barcha yozishmalar tarixini o'chirishni tasdiqlaysizmi?"
+                    else "Are you sure you want to clear the conversation history?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.clearConversation()
+                        showClearConfirmDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text(if (isUz) "Tozalash" else "Clear")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showClearConfirmDialog = false }) {
+                    Text(if (isUz) "Bekor qilish" else "Cancel")
+                }
+            }
+        )
+    }
+
+    // Safety Guardrail Confirmation Dialog
     pendingConfirmation?.let { pending ->
         AlertDialog(
             onDismissRequest = { vm.resolveConfirmation(false) },
@@ -240,12 +330,43 @@ fun ChatHomeScreen(
         )
     }
 
+    // Anytime Quick Prompts Bottom Sheet
+    if (showQuickPromptsSheet) {
+        ModalBottomSheet(onDismissRequest = { showQuickPromptsSheet = false }) {
+            QuickPromptsSheetContent(
+                isUz = isUz,
+                customCommands = settings.quickCommands,
+                onSelectPrompt = { prompt ->
+                    showQuickPromptsSheet = false
+                    dispatchGoal(prompt)
+                },
+                onAddCustomPrompt = { newCmd -> vm.addQuickCommand(newCmd) },
+                onRemoveCustomPrompt = { cmd -> vm.removeQuickCommand(cmd) }
+            )
+        }
+    }
+
+    // In-Chat Quick Tuning Bottom Sheet (Max Steps, Vision Mode, STT, TTS without leaving Chat!)
+    if (showQuickTuningSheet) {
+        ModalBottomSheet(onDismissRequest = { showQuickTuningSheet = false }) {
+            QuickTuningSheetContent(
+                settings = settings,
+                isUz = isUz,
+                onUpdate = { transform -> vm.updateSettings(transform) },
+                onOpenFullSettings = {
+                    showQuickTuningSheet = false
+                    onNavigateToTab(2)
+                }
+            )
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .imePadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
         // Top Header Bar
         Row(
@@ -258,13 +379,17 @@ fun ChatHomeScreen(
                     .clip(CircleShape)
                     .background(
                         Brush.linearGradient(
-                            listOf(Color(0xFF4F46E5), Color(0xFF7C3AED), Color(0xFF06B6D4))
+                            if (isVisionActive) {
+                                listOf(Color(0xFF06B6D4), Color(0xFF3B82F6), Color(0xFF8B5CF6))
+                            } else {
+                                listOf(Color(0xFF4F46E5), Color(0xFF7C3AED), Color(0xFF06B6D4))
+                            }
                         )
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    Icons.Default.AutoAwesome,
+                    if (isVisionActive) Icons.Default.RemoveRedEye else Icons.Default.AutoAwesome,
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier.size(20.dp)
@@ -278,10 +403,9 @@ fun ChatHomeScreen(
                     fontWeight = FontWeight.Bold
                 )
                 val subtitle = when {
-                    isLiveMode -> if (isUz) "✨ Live suhbat faol" else "✨ Live voice active"
+                    isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
-                    else -> if (isUz) "v2.2 • Chat & Agent (${settings.maxSteps} step)"
-                    else "v2.2 • Chat & Agent (${settings.maxSteps} step)"
+                    else -> if (isUz) "v2.5 • Chat, Live & Vision" else "v2.5 • Chat, Live & Vision"
                 }
                 Text(
                     text = subtitle,
@@ -292,16 +416,44 @@ fun ChatHomeScreen(
                 )
             }
 
-            AssistChip(
-                onClick = { vm.toggleLanguage() },
-                label = { Text(settings.language.uppercase(), fontWeight = FontWeight.SemiBold) },
-                leadingIcon = {
-                    Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+            // 1-tap Theme Switcher (System / Dark / Light)
+            IconButton(
+                onClick = { vm.cycleThemeMode() },
+                modifier = Modifier
+                    .size(34.dp)
+                    .testTag("theme_toggle_button")
+            ) {
+                val themeIcon = when (settings.themeMode) {
+                    ThemeMode.DARK -> Icons.Default.DarkMode
+                    ThemeMode.LIGHT -> Icons.Default.LightMode
+                    ThemeMode.SYSTEM -> Icons.Default.Contrast
                 }
-            )
+                Icon(
+                    themeIcon,
+                    contentDescription = if (isUz) "Mavzuni almashtirish" else "Switch theme",
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            // 1-tap Language pill
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier
+                    .padding(horizontal = 2.dp)
+                    .clickable { vm.toggleLanguage() }
+            ) {
+                Text(
+                    text = settings.language.uppercase(),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                )
+            }
 
             Spacer(Modifier.width(4.dp))
 
+            // Floating Bubble toggle
             FilledTonalIconButton(
                 onClick = {
                     if (Settings.canDrawOverlays(context)) {
@@ -313,37 +465,45 @@ fun ChatHomeScreen(
                     } else {
                         onNavigateToTab(1)
                     }
-                }
+                },
+                modifier = Modifier.size(34.dp)
             ) {
                 Icon(
                     Icons.Default.PictureInPictureAlt,
                     contentDescription = if (isUz) "Suzuvchi tugma" else "Floating Bubble",
-                    tint = if (overlayServiceActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = if (overlayServiceActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
                 )
             }
 
             if (conversation.isNotEmpty() && !isRunning) {
-                IconButton(onClick = { vm.clearConversation() }) {
+                IconButton(
+                    onClick = { showClearConfirmDialog = true },
+                    modifier = Modifier.size(34.dp)
+                ) {
                     Icon(
                         Icons.Default.DeleteOutline,
-                        contentDescription = if (isUz) "Tozalash" else "Clear chat"
+                        contentDescription = if (isUz) "Tozalash" else "Clear chat",
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
 
-        // AI Mode selector + Privacy/Max-Steps quick badges
+        // Horizontal Quick-Control Strip: AI Mode + Vision Mode + Quick Tuning Sheet trigger
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             AiMode.entries.forEach { mode ->
                 val label = when (mode) {
                     AiMode.LOCAL -> "Local"
-                    AiMode.CLOUD_API -> "Cloud API"
+                    AiMode.CLOUD_API -> "Cloud"
                     AiMode.HYBRID_AUTO -> "Hybrid"
                 }
                 FilterChip(
@@ -352,27 +512,52 @@ fun ChatHomeScreen(
                     label = { Text(label, style = MaterialTheme.typography.labelMedium) }
                 )
             }
-            Spacer(Modifier.weight(1f))
+
+            // 1-tap Vision Mode quick toggle chip
+            val visionLabel = when (settings.visionMode) {
+                VisionMode.AUTO_FALLBACK -> if (isUz) "Vision: Avto" else "Vision: Auto"
+                VisionMode.ALWAYS -> if (isUz) "Vision: Doim" else "Vision: Always"
+                VisionMode.OFF -> if (isUz) "Vision: O'chiq" else "Vision: Off"
+            }
+            AssistChip(
+                onClick = { vm.cycleVisionMode() },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (settings.visionMode == VisionMode.OFF) Icons.Default.VisibilityOff
+                        else Icons.Default.RemoveRedEye,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = if (settings.visionMode == VisionMode.OFF) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.primary
+                    )
+                },
+                label = { Text(visionLabel, style = MaterialTheme.typography.labelMedium) },
+                modifier = Modifier.testTag("vision_mode_chip")
+            )
+
+            // 1-tap In-Chat Quick Tuning trigger (Max Steps & Voice without leaving chat!)
+            AssistChip(
+                onClick = { showQuickTuningSheet = true },
+                leadingIcon = {
+                    Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
+                },
+                label = {
+                    Text(
+                        if (isUz) "${settings.maxSteps} qadam" else "${settings.maxSteps} steps",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                },
+                modifier = Modifier.testTag("quick_tuning_chip")
+            )
+
             if (settings.redactSensitiveData || settings.protectBankingApps) {
                 Icon(
                     Icons.Default.Shield,
-                    contentDescription = "Privacy Guard active",
+                    contentDescription = "Privacy Shield",
                     tint = Color(0xFF16A34A),
                     modifier = Modifier
                         .size(18.dp)
                         .clickable { onNavigateToTab(2) }
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.clickable { onNavigateToTab(2) }
-            ) {
-                Text(
-                    text = "${settings.maxSteps} step",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                 )
             }
         }
@@ -388,62 +573,86 @@ fun ChatHomeScreen(
 
         Spacer(Modifier.height(6.dp))
 
-        if (conversation.isEmpty() && !hasActionTrace && !isRunning) {
-            EmptyAssistantWelcome(
-                isUz = isUz,
-                customCommands = settings.quickCommands,
-                currentInput = input,
-                onSelectCommand = { cmd ->
-                    if (settings.floatingBubbleEnabled && Settings.canDrawOverlays(context)) {
-                        OverlayHudService.sendAction(context, OverlayHudService.ACTION_SHOW_BUBBLE)
+        // Main Chat / Categorized Welcome Area
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (conversation.isEmpty() && !hasActionTrace && !isRunning) {
+                EmptyAssistantWelcome(
+                    isUz = isUz,
+                    customCommands = settings.quickCommands,
+                    currentInput = input,
+                    onSelectCommand = { cmd -> dispatchGoal(cmd) },
+                    onSaveCurrentAsQuick = {
+                        if (input.isNotBlank()) {
+                            vm.addQuickCommand(input)
+                        }
+                    },
+                    onRemoveCustomCommand = { vm.removeQuickCommand(it) },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(vertical = 6.dp)
+                ) {
+                    items(conversation, key = { it.id }) { msg ->
+                        ChatMessageBubble(
+                            msg = msg,
+                            isUz = isUz,
+                            isSpeaking = isSpeaking,
+                            isCopied = copiedMsgId == msg.id,
+                            onCopy = {
+                                copyToDeviceClipboard(context, msg.text)
+                                copiedMsgId = msg.id
+                            },
+                            onEditToInput = { input = msg.text },
+                            onSpeak = {
+                                if (isSpeaking) vm.voiceManager.stopSpeaking()
+                                else vm.voiceManager.speak(msg.text, settings.language)
+                            },
+                            onRetry = { dispatchGoal(msg.text) }
+                        )
                     }
-                    vm.submitGoal(cmd)
-                },
-                onSaveCurrentAsQuick = {
-                    if (input.isNotBlank()) {
-                        vm.addQuickCommand(input)
+
+                    if (isRunning || hasActionTrace) {
+                        item(key = "live_execution_trace") {
+                            LiveExecutionTraceCard(
+                                isUz = isUz,
+                                isRunning = isRunning,
+                                isVisionActive = isVisionActive,
+                                currentStep = currentStep,
+                                maxSteps = settings.maxSteps,
+                                statusMessage = statusMessage,
+                                trace = actionTrace
+                            )
+                        }
                     }
-                },
-                onRemoveCustomCommand = { vm.removeQuickCommand(it) },
-                modifier = Modifier.weight(1f)
-            )
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(vertical = 6.dp)
-            ) {
-                items(conversation, key = { it.id }) { msg ->
-                    ChatMessageBubble(
-                        msg = msg,
-                        isUz = isUz,
-                        isSpeaking = isSpeaking,
-                        onSpeak = {
-                            if (isSpeaking) vm.voiceManager.stopSpeaking()
-                            else vm.voiceManager.speak(msg.text, settings.language)
-                        },
-                        onRetry = { vm.submitGoal(msg.text) }
-                    )
                 }
 
-                if (isRunning || hasActionTrace) {
-                    item(key = "live_execution_trace") {
-                        LiveExecutionTraceCard(
-                            isUz = isUz,
-                            isRunning = isRunning,
-                            currentStep = currentStep,
-                            maxSteps = settings.maxSteps,
-                            statusMessage = statusMessage,
-                            trace = trace.filter { it.action != "chat" }
+                if (showScrollToBottom) {
+                    SmallFloatingActionButton(
+                        onClick = {
+                            scope.launch {
+                                val last = (conversation.size - 1).coerceAtLeast(0)
+                                listState.animateScrollToItem(last)
+                            }
+                        },
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Scroll to bottom"
                         )
                     }
                 }
             }
         }
 
+        // Active Gemini Live Voice Banner
         if (isLiveMode) {
             ElevatedCard(
                 colors = CardDefaults.elevatedCardColors(
@@ -622,17 +831,32 @@ fun ChatHomeScreen(
             }
         }
 
+        // Ergonomic Bottom Composer Bar with Quick Prompts (`⚡`), Text Input, Mic, Live, and Send/STOP
         Surface(
             tonalElevation = 3.dp,
             shadowElevation = 2.dp,
             shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // Anytime Quick Prompts / Templates Drawer button
+                IconButton(
+                    onClick = { showQuickPromptsSheet = true },
+                    modifier = Modifier
+                        .size(38.dp)
+                        .testTag("quick_prompts_button")
+                ) {
+                    Icon(
+                        Icons.Default.Bolt,
+                        contentDescription = if (isUz) "Tezkor buyruqlar" else "Quick prompts",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it },
@@ -641,12 +865,22 @@ fun ChatHomeScreen(
                         .testTag("command_input"),
                     placeholder = {
                         Text(
-                            if (isUz) "Suhbatlashing yoki buyruq bering..."
-                            else "Chat or give a command...",
+                            if (isUz) "Suhbat yoki buyruq..."
+                            else "Chat or command...",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
+                    trailingIcon = if (input.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { input = "" },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear text", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    } else null,
                     maxLines = 3,
                     shape = RoundedCornerShape(20.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -655,16 +889,13 @@ fun ChatHomeScreen(
                             if (input.isNotBlank() && !isRunning) {
                                 val goal = input.trim()
                                 input = ""
-                                if (settings.floatingBubbleEnabled && Settings.canDrawOverlays(context)) {
-                                    OverlayHudService.sendAction(context, OverlayHudService.ACTION_SHOW_BUBBLE)
-                                }
-                                vm.submitGoal(goal)
+                                dispatchGoal(goal)
                             }
                         }
                     )
                 )
 
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(4.dp))
 
                 FilledIconButton(
                     onClick = {
@@ -676,7 +907,7 @@ fun ChatHomeScreen(
                         }
                     },
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(40.dp)
                         .testTag("mic_button"),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = if (isListening) MaterialTheme.colorScheme.error
@@ -688,13 +919,12 @@ fun ChatHomeScreen(
                     Icon(
                         imageVector = if (isListening) Icons.Default.MicOff else Icons.Default.Mic,
                         contentDescription = if (isUz) "Ovozli buyruq" else "Voice input",
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(4.dp))
 
-                // Gemini Live Continuous Voice Mode button
                 FilledIconButton(
                     onClick = {
                         if (vm.voiceManager.hasMicPermission()) {
@@ -708,7 +938,7 @@ fun ChatHomeScreen(
                         }
                     },
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(40.dp)
                         .testTag("live_mode_button"),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = if (isLiveMode) Color(0xFF059669)
@@ -720,22 +950,22 @@ fun ChatHomeScreen(
                     Icon(
                         imageVector = Icons.Default.GraphicEq,
                         contentDescription = if (isUz) "Live ovozli suhbat" else "Live voice mode",
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(4.dp))
 
                 if (isRunning) {
                     Button(
                         onClick = { vm.stopAgent() },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                         shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier.testTag("stop_button")
                     ) {
-                        Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(3.dp))
+                        Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(2.dp))
                         Text("STOP")
                     }
                 } else {
@@ -744,26 +974,69 @@ fun ChatHomeScreen(
                             val goal = input.trim()
                             if (goal.isNotEmpty()) {
                                 input = ""
-                                if (settings.floatingBubbleEnabled && Settings.canDrawOverlays(context)) {
-                                    OverlayHudService.sendAction(context, OverlayHudService.ACTION_SHOW_BUBBLE)
-                                }
-                                vm.submitGoal(goal)
+                                dispatchGoal(goal)
                             }
                         },
                         enabled = input.isNotBlank(),
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(40.dp)
                             .testTag("send_button")
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.Send,
                             contentDescription = if (isUz) "Yuborish" else "Run",
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
             }
         }
+    }
+}
+
+private fun getCategorizedTemplates(isUz: Boolean): List<Pair<String, List<String>>> {
+    return if (isUz) {
+        listOf(
+            "💬 Suhbat" to listOf(
+                "Salom! Bugun samarali ishlash uchun 3 ta maslahat ber",
+                "Ingliz tilida kundalik suhbatni mashq qilaylik",
+                "Sun'iy intellekt agentlari qanday ishlaydi? Qisqa tushuntir"
+            ),
+            "📱 Tizim" to listOf(
+                "Chiroqni yoq",
+                "Wi-Fi sozlamalarini och",
+                "Bluetooth sozlamalarini och",
+                "Soat 07:30 ga budilnik qo'y",
+                "Ovozni balandlat"
+            ),
+            "👁 Vision & Ilovalar" to listOf(
+                "Ekranda nima borligini ko'rib tushuntirib ber",
+                "Telegramni och",
+                "YouTube'ni ochib tinchlantiruvchi musiqa qidir",
+                "Chrome brauzerini och"
+            )
+        )
+    } else {
+        listOf(
+            "💬 Chat" to listOf(
+                "Hello! Give me 3 productivity tips for today",
+                "Let's practice conversational English together",
+                "Explain briefly how multimodal AI agents work"
+            ),
+            "📱 System" to listOf(
+                "Turn on flashlight",
+                "Open Wi-Fi settings",
+                "Open Bluetooth settings",
+                "Set an alarm for 07:30",
+                "Turn volume up"
+            ),
+            "👁 Vision & Apps" to listOf(
+                "Look at the screen and describe what you see",
+                "Open Telegram",
+                "Open YouTube and search relaxing music",
+                "Open Chrome browser"
+            )
+        )
     }
 }
 
@@ -778,25 +1051,8 @@ private fun EmptyAssistantWelcome(
     onRemoveCustomCommand: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val templates = if (isUz) {
-        listOf(
-            "Chiroqni yoq",
-            "Wi-Fi sozlamalarini och",
-            "Telegramni och",
-            "YouTube'ni ochib musiqa qidir",
-            "Soat 07:30 ga budilnik qo'y",
-            "Bluetooth sozlamalarini och"
-        )
-    } else {
-        listOf(
-            "Turn on flashlight",
-            "Open Wi-Fi settings",
-            "Open Telegram",
-            "Open YouTube and search relaxing music",
-            "Set an alarm for 07:30",
-            "Open Bluetooth settings"
-        )
-    }
+    val categories = remember(isUz) { getCategorizedTemplates(isUz) }
+    var selectedCategory by rememberSaveable { mutableIntStateOf(0) }
 
     Column(
         modifier = modifier
@@ -808,19 +1064,19 @@ private fun EmptyAssistantWelcome(
             shape = RoundedCornerShape(22.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(Modifier.padding(18.dp)) {
+            Column(Modifier.padding(16.dp)) {
                 Text(
-                    text = if (isUz) "Salom! Men PhoneAgent AI yordamchisiman ✦"
-                    else "Hello! I'm PhoneAgent AI ✦",
+                    text = if (isUz) "Salom! Men PhoneAgent AI v2.5 yordamchisiman ✦"
+                    else "Hello! I'm PhoneAgent AI v2.5 ✦",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (isUz) {
-                        "Matn yoki 🎙 ovoz orqali buyruq bering. Suhbatlar saqlanib qoladi, parol va OTP kodlar himoyalanadi, ilovadan chiqqaningizda esa yumaloq suzuvchi tugma fonda ishlayveradi."
+                        "Oddiy chat sifatida suhbatlashing, ✨ Live rejimda ovozli gaplashing yoki telefonni boshqarishni topshiring. Endi 👁 Vision orqali ekranni ko'rib tushuna olaman!"
                     } else {
-                        "Give commands by text or 🎙 voice. Conversations are remembered, passwords & OTP codes are automatically redacted, and a round floating bubble stays active in the background."
+                        "Chat naturally, talk hands-free with ✨ Live voice, or let me operate apps for you. With 👁 Vision (Set-of-Mark), I can now visually see and understand complex screens!"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -830,18 +1086,30 @@ private fun EmptyAssistantWelcome(
 
         Spacer(Modifier.height(14.dp))
 
-        Text(
-            text = if (isUz) "Tezkor buyruqlar:" else "Quick commands:",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        // Category selector tabs
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            categories.forEachIndexed { idx, (title, _) ->
+                FilterChip(
+                    selected = selectedCategory == idx,
+                    onClick = { selectedCategory = idx },
+                    label = { Text(title) }
+                )
+            }
+        }
+
         Spacer(Modifier.height(6.dp))
 
+        val activeItems = categories.getOrNull(selectedCategory)?.second.orEmpty()
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            templates.forEach { cmd ->
+            activeItems.forEach { cmd ->
                 AssistChip(
                     onClick = { onSelectCommand(cmd) },
                     label = { Text(cmd) }
@@ -853,7 +1121,7 @@ private fun EmptyAssistantWelcome(
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = if (isUz) "Saqlangan buyruqlarim:" else "Saved shortcuts:",
+                    text = if (isUz) "⭐ Saqlangan buyruqlarim:" else "⭐ Saved shortcuts:",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
@@ -891,11 +1159,192 @@ private fun EmptyAssistantWelcome(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuickPromptsSheetContent(
+    isUz: Boolean,
+    customCommands: List<String>,
+    onSelectPrompt: (String) -> Unit,
+    onAddCustomPrompt: (String) -> Unit,
+    onRemoveCustomPrompt: (String) -> Unit
+) {
+    val categories = remember(isUz) { getCategorizedTemplates(isUz) }
+    var newShortcut by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = if (isUz) "⚡ Tezkor buyruqlar va shablonlar" else "⚡ Quick Prompts & Shortcuts",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = newShortcut,
+                onValueChange = { newShortcut = it },
+                placeholder = {
+                    Text(if (isUz) "Yangi tezkor buyruq qo'shish..." else "Save a custom shortcut...")
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            FilledTonalButton(
+                onClick = {
+                    if (newShortcut.isNotBlank()) {
+                        onAddCustomPrompt(newShortcut)
+                        newShortcut = ""
+                    }
+                }
+            ) {
+                Text(if (isUz) "Saqlash" else "Save")
+            }
+        }
+
+        if (customCommands.isNotEmpty()) {
+            Text(
+                text = if (isUz) "⭐ Saqlanganlar" else "⭐ Saved Shortcuts",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                customCommands.forEach { cmd ->
+                    InputChip(
+                        selected = false,
+                        onClick = { onSelectPrompt(cmd) },
+                        label = { Text(cmd) },
+                        trailingIcon = {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Remove",
+                                modifier = Modifier
+                                    .size(15.dp)
+                                    .clickable { onRemoveCustomPrompt(cmd) }
+                            )
+                        }
+                    )
+                }
+            }
+        }
+
+        categories.forEach { (catTitle, items) ->
+            Text(
+                text = catTitle,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                items.forEach { item ->
+                    AssistChip(
+                        onClick = { onSelectPrompt(item) },
+                        label = { Text(item) }
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+    }
+}
+
+@Composable
+private fun QuickTuningSheetContent(
+    settings: AgentSettings,
+    isUz: Boolean,
+    onUpdate: ((AgentSettings) -> AgentSettings) -> Unit,
+    onOpenFullSettings: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = if (isUz) "Tezkor sozlash" else "Quick Tuning",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onOpenFullSettings) {
+                Text(if (isUz) "Barcha sozlamalar →" else "All Settings →")
+            }
+        }
+
+        Text(
+            text = if (isUz) "👁 Vision (Ekran ko'rish) rejimi:" else "👁 Vision Screen Mode:",
+            style = MaterialTheme.typography.labelLarge
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            VisionMode.entries.forEach { mode ->
+                val label = when (mode) {
+                    VisionMode.OFF -> if (isUz) "O'chiq" else "Off"
+                    VisionMode.AUTO_FALLBACK -> if (isUz) "Aqlli Avto" else "Smart Auto"
+                    VisionMode.ALWAYS -> if (isUz) "Har doim" else "Always"
+                }
+                FilterChip(
+                    selected = settings.visionMode == mode,
+                    onClick = { onUpdate { it.copy(visionMode = mode) } },
+                    label = { Text(label) }
+                )
+            }
+        }
+
+        HorizontalDivider()
+
+        Text(
+            text = if (isUz) "Maksimal qadamlar (Max Steps): ${settings.maxSteps}"
+            else "Max Steps: ${settings.maxSteps}",
+            style = MaterialTheme.typography.labelLarge
+        )
+        Slider(
+            value = settings.maxSteps.toFloat(),
+            onValueChange = { v -> onUpdate { it.copy(maxSteps = v.roundToInt()) } },
+            valueRange = 3f..50f
+        )
+
+        SettingSwitchRow(
+            title = if (isUz) "Cloud AI Audio STT (Aniq o'zbekcha)" else "Cloud AI Audio STT",
+            subtitle = if (isUz) "Gemini Audio yoki Whisper orqali aniq ovoz tanish"
+            else "High-accuracy speech recognition via Gemini Audio / Whisper",
+            checked = settings.sttEngine == SttEngine.CLOUD_AI_AUDIO,
+            onCheckedChange = { enabled ->
+                onUpdate {
+                    it.copy(sttEngine = if (enabled) SttEngine.CLOUD_AI_AUDIO else SttEngine.ANDROID_NATIVE)
+                }
+            }
+        )
+
+        SettingSwitchRow(
+            title = if (isUz) "Ovozli javob (TTS)" else "Voice Reply (TTS)",
+            subtitle = if (isUz) "Javoblarni ovoz chiqarib o'qish" else "Read assistant replies aloud",
+            checked = settings.voiceOutputEnabled,
+            onCheckedChange = { checked -> onUpdate { it.copy(voiceOutputEnabled = checked) } }
+        )
+
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
 @Composable
 private fun ChatMessageBubble(
     msg: ChatMessage,
     isUz: Boolean,
     isSpeaking: Boolean,
+    isCopied: Boolean,
+    onCopy: () -> Unit,
+    onEditToInput: () -> Unit,
     onSpeak: () -> Unit,
     onRetry: () -> Unit
 ) {
@@ -910,6 +1359,7 @@ private fun ChatMessageBubble(
         msg.isError -> MaterialTheme.colorScheme.onErrorContainer
         else -> MaterialTheme.colorScheme.onSurface
     }
+    val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -923,7 +1373,7 @@ private fun ChatMessageBubble(
                 bottomStart = if (msg.isUser) 18.dp else 4.dp,
                 bottomEnd = if (msg.isUser) 4.dp else 18.dp
             ),
-            modifier = Modifier.widthIn(max = 320.dp)
+            modifier = Modifier.widthIn(max = 332.dp)
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Text(
@@ -931,40 +1381,61 @@ private fun ChatMessageBubble(
                     color = textColor,
                     style = MaterialTheme.typography.bodyMedium
                 )
-                if (!msg.isUser) {
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (msg.stepsExecuted > 0) {
-                            Text(
-                                text = if (isUz) "${msg.stepsExecuted} qadam" else "${msg.stepsExecuted} steps",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = textColor.copy(alpha = 0.75f)
-                            )
-                        }
-                        Spacer(Modifier.weight(1f))
-                        IconButton(onClick = onSpeak, modifier = Modifier.size(26.dp)) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = timeFormatter.format(Date(msg.timestamp)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = textColor.copy(alpha = 0.65f)
+                    )
+                    if (!msg.isUser && msg.stepsExecuted > 0) {
+                        Text(
+                            text = if (isUz) "• ${msg.stepsExecuted} qadam" else "• ${msg.stepsExecuted} steps",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = textColor.copy(alpha = 0.75f)
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+
+                    // Copy action on every message
+                    IconButton(onClick = onCopy, modifier = Modifier.size(24.dp)) {
+                        Icon(
+                            imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                            contentDescription = "Copy",
+                            tint = textColor.copy(alpha = 0.85f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+
+                    if (!msg.isUser) {
+                        IconButton(onClick = onSpeak, modifier = Modifier.size(24.dp)) {
                             Icon(
                                 Icons.AutoMirrored.Filled.VolumeUp,
                                 contentDescription = if (isSpeaking) "Stop TTS" else "Speak",
                                 tint = textColor.copy(alpha = 0.85f),
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.padding(top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (isUz) "Qayta" else "Re-run",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = textColor.copy(alpha = 0.85f),
-                            modifier = Modifier.clickable { onRetry() }
-                        )
+                    } else {
+                        IconButton(onClick = onEditToInput, modifier = Modifier.size(24.dp)) {
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = if (isUz) "Tahrirlash" else "Edit",
+                                tint = textColor.copy(alpha = 0.85f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        IconButton(onClick = onRetry, modifier = Modifier.size(24.dp)) {
+                            Icon(
+                                Icons.Default.Refresh,
+                                contentDescription = if (isUz) "Qayta" else "Re-run",
+                                tint = textColor.copy(alpha = 0.85f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -976,17 +1447,23 @@ private fun ChatMessageBubble(
 private fun LiveExecutionTraceCard(
     isUz: Boolean,
     isRunning: Boolean,
+    isVisionActive: Boolean,
     currentStep: Int,
     maxSteps: Int,
     statusMessage: String,
     trace: List<TraceItem>
 ) {
+    var expanded by remember { mutableStateOf(true) }
+
     ElevatedCard(
         shape = RoundedCornerShape(18.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clickable { expanded = !expanded }
+            ) {
                 if (isRunning) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
@@ -999,6 +1476,30 @@ private fun LiveExecutionTraceCard(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
+                if (isVisionActive || trace.any { it.usedVision }) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.RemoveRedEye,
+                                contentDescription = null,
+                                modifier = Modifier.size(12.dp),
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                text = "Vision",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+                }
             }
             if (isRunning && maxSteps > 0) {
                 Spacer(Modifier.height(8.dp))
@@ -1010,7 +1511,7 @@ private fun LiveExecutionTraceCard(
                         .clip(RoundedCornerShape(4.dp))
                 )
             }
-            if (trace.isNotEmpty()) {
+            if (expanded && trace.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 trace.takeLast(6).forEach { item ->
                     Row(
@@ -1022,8 +1523,9 @@ private fun LiveExecutionTraceCard(
                         StatusPill(status = item.status)
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
+                            val visionTag = if (item.usedVision) " • 👁 Vision" else ""
                             Text(
-                                text = "#${item.step} • ${item.action}",
+                                text = "#${item.step} • ${item.action}$visionTag",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -1039,5 +1541,12 @@ private fun LiveExecutionTraceCard(
                 }
             }
         }
+    }
+}
+
+private fun copyToDeviceClipboard(context: Context, text: String) {
+    runCatching {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("PhoneAgent AI", text))
     }
 }

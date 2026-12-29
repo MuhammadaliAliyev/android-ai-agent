@@ -16,12 +16,16 @@ import javax.inject.Singleton
 enum class AiMode { LOCAL, CLOUD_API, HYBRID_AUTO }
 enum class CloudProviderType { GEMINI, OPENAI_COMPATIBLE }
 enum class SttEngine { ANDROID_NATIVE, CLOUD_AI_AUDIO }
+enum class VisionMode { OFF, AUTO_FALLBACK, ALWAYS }
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 data class AgentSettings(
     val aiMode: AiMode = AiMode.CLOUD_API,
     val cloudProvider: CloudProviderType = CloudProviderType.GEMINI,
     val sttEngine: SttEngine = SttEngine.ANDROID_NATIVE,
     val sttModelName: String = "whisper-large-v3-turbo",
+    val visionMode: VisionMode = VisionMode.AUTO_FALLBACK,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val apiKey: String = "",
     val baseUrl: String = "https://openrouter.ai/api/v1",
     val cloudModelName: String = "gemini-2.5-flash",
@@ -99,6 +103,16 @@ class SettingsRepository(
                 )
             }.getOrDefault(SttEngine.ANDROID_NATIVE),
             sttModelName = prefs.getString("stt_model_name", "whisper-large-v3-turbo") ?: "whisper-large-v3-turbo",
+            visionMode = runCatching {
+                VisionMode.valueOf(
+                    prefs.getString("vision_mode", VisionMode.AUTO_FALLBACK.name) ?: VisionMode.AUTO_FALLBACK.name
+                )
+            }.getOrDefault(VisionMode.AUTO_FALLBACK),
+            themeMode = runCatching {
+                ThemeMode.valueOf(
+                    prefs.getString("theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name
+                )
+            }.getOrDefault(ThemeMode.SYSTEM),
             apiKey = prefs.getString("api_key", "") ?: "",
             baseUrl = prefs.getString("base_url", "https://openrouter.ai/api/v1") ?: "https://openrouter.ai/api/v1",
             cloudModelName = prefs.getString("cloud_model", "gemini-2.5-flash") ?: "gemini-2.5-flash",
@@ -127,6 +141,8 @@ class SettingsRepository(
             .putString("cloud_provider", updated.cloudProvider.name)
             .putString("stt_engine", updated.sttEngine.name)
             .putString("stt_model_name", updated.sttModelName)
+            .putString("vision_mode", updated.visionMode.name)
+            .putString("theme_mode", updated.themeMode.name)
             .putString("api_key", updated.apiKey)
             .putString("base_url", updated.baseUrl)
             .putString("cloud_model", updated.cloudModelName)

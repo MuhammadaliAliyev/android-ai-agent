@@ -14,6 +14,7 @@ import com.phoneagent.app.llm.HybridLlmRouter
 import com.phoneagent.app.llm.LlmProvider
 import com.phoneagent.app.safety.SafetyGuardrail
 import com.phoneagent.app.voice.VoiceManager
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -91,6 +92,8 @@ class AgentOrchestratorTest {
         fakeDao = FakeActionLogDao()
         fakeChatDao = FakeChatMessageDao()
         mockAccessibility = mockk(relaxed = true)
+        every { mockAccessibility.getScreenSize() } returns (1080 to 2400)
+        coEvery { mockAccessibility.captureAnnotatedVisionFrame(any()) } returns null
         mockSystemActions = mockk(relaxed = true)
         mockVoiceManager = mockk(relaxed = true)
         safetyGuardrail = SafetyGuardrail()
@@ -104,7 +107,7 @@ class AgentOrchestratorTest {
 
     private fun buildOrchestrator(provider: LlmProvider): AgentOrchestrator {
         val router = mockk<HybridLlmRouter> {
-            every { activeProvider(any()) } returns provider
+            every { activeProvider(any(), any()) } returns provider
         }
         return AgentOrchestrator(
             llmRouter = router,
@@ -137,7 +140,11 @@ class AgentOrchestratorTest {
 
         val fakeProvider = object : LlmProvider {
             override val name: String = "FakeLLM"
-            override suspend fun generateNextAction(systemPrompt: String, userPrompt: String): Result<String> {
+            override suspend fun generateNextAction(
+                systemPrompt: String,
+                userPrompt: String,
+                imageBase64Jpeg: String?
+            ): Result<String> {
                 if (capturedPrompt.isEmpty()) capturedPrompt = userPrompt
                 return Result.success(responses.removeFirst())
             }
@@ -168,7 +175,11 @@ class AgentOrchestratorTest {
 
         val infiniteScrollProvider = object : LlmProvider {
             override val name: String = "LoopLLM"
-            override suspend fun generateNextAction(systemPrompt: String, userPrompt: String): Result<String> =
+            override suspend fun generateNextAction(
+                systemPrompt: String,
+                userPrompt: String,
+                imageBase64Jpeg: String?
+            ): Result<String> =
                 Result.success("""{"thought":"Keep scrolling","action":"scroll","params":{"direction":"DOWN"},"is_done":false}""")
         }
 
@@ -182,7 +193,6 @@ class AgentOrchestratorTest {
     fun blocksExecutionInProtectedBankingAppWhenUserDeclines() = runBlocking {
         settingsRepo.update { it.copy(protectBankingApps = true, language = "uz") }
 
-        // Simulate Payme foreground package via reflection on _currentPackage or observeScreenJson behavior
         val field = AgentAccessibilityService::class.java.getDeclaredField("_currentPackage")
         field.isAccessible = true
         @Suppress("UNCHECKED_CAST")
@@ -193,7 +203,11 @@ class AgentOrchestratorTest {
 
         val neverCalledProvider = object : LlmProvider {
             override val name: String = "Unused"
-            override suspend fun generateNextAction(systemPrompt: String, userPrompt: String): Result<String> =
+            override suspend fun generateNextAction(
+                systemPrompt: String,
+                userPrompt: String,
+                imageBase64Jpeg: String?
+            ): Result<String> =
                 error("LLM should not be called before banking approval")
         }
 

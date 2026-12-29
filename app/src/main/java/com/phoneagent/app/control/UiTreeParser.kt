@@ -21,6 +21,12 @@ data class CompactUiNode(
     val bounds: List<Int>
 )
 
+data class ParsedUiSnapshot(
+    val json: String,
+    val nodes: List<CompactUiNode>,
+    val nodeMap: Map<Int, AccessibilityNodeInfo>
+)
+
 class UiTreeParser {
     private val json = Json { encodeDefaults = false }
     private val nodeMap = mutableMapOf<Int, AccessibilityNodeInfo>()
@@ -31,22 +37,35 @@ class UiTreeParser {
         redactSensitiveData: Boolean = true
     ): Pair<String, Map<Int, AccessibilityNodeInfo>> {
         if (root == null) return "[]" to emptyMap()
-        return parseRoots(listOf(root), redactSensitiveData)
+        val snap = parseSnapshot(listOf(root), redactSensitiveData)
+        return snap.json to snap.nodeMap
     }
 
     fun parseRoots(
         roots: List<AccessibilityNodeInfo>,
         redactSensitiveData: Boolean = true
     ): Pair<String, Map<Int, AccessibilityNodeInfo>> {
+        val snap = parseSnapshot(roots, redactSensitiveData)
+        return snap.json to snap.nodeMap
+    }
+
+    fun parseSnapshot(
+        roots: List<AccessibilityNodeInfo>,
+        redactSensitiveData: Boolean = true
+    ): ParsedUiSnapshot {
         nodeMap.clear()
         nextId = 1
-        if (roots.isEmpty()) return "[]" to emptyMap()
+        if (roots.isEmpty()) return ParsedUiSnapshot("[]", emptyList(), emptyMap())
 
         val nodes = mutableListOf<CompactUiNode>()
         for (root in roots) {
             traverse(root, nodes, redactSensitiveData)
         }
-        return json.encodeToString(nodes) to nodeMap.toMap()
+        return ParsedUiSnapshot(
+            json = json.encodeToString(nodes),
+            nodes = nodes.toList(),
+            nodeMap = nodeMap.toMap()
+        )
     }
 
     private fun traverse(

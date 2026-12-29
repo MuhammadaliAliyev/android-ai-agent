@@ -1,26 +1,21 @@
-# PhoneAgent AI v2.2
+# PhoneAgent AI v2.5
 
-Autonomous Android AI Assistant (`com.phoneagent.app`) with **Natural Chat + Full-Device Control**, **Gemini Live Continuous Voice Mode**, **Cloud AI Audio STT 2.0 (Gemini Audio & Whisper)**, **Privacy & Banking Protection**, **Persistent Multi-Turn Chat Memory**, and a **Floating Mini-Assistant Bubble**.
+Autonomous Multimodal Android AI Assistant (`com.phoneagent.app`) with **Vision Set-of-Mark Screen Understanding**, **Natural Chat + Full-Device Control**, **Gemini Live Continuous Voice Mode**, **Cloud AI Audio STT 2.0**, **Privacy & Banking Shield**, and **Floating Mini-Assistant Bubble**.
 
-## Yangi imkoniyatlar (v2.2)
+## Yangi imkoniyatlar (v2.5)
 
-1. **Tabiiy Chat + Agent Rejimi (Xatosiz suhbat):**
-   - Oddiy salomlashish, savol-javob, tarjima yoki suhbat shaklidagi promt yuborilganda AI xatolik qaytarmaydi — odatiy aqlli chat yordamchisi kabi javob beradi.
-   - Maxsus imkoniyatlar (`Accessibility Service`) yoqilmagan bo'lsa ham oddiy chat hamda chiroq/budilnik/sozlamalar kabi tizim buyruqlari bemalol ishlayveradi.
-   - LLM oddiy matnda javob qaytarsa ham `parseOrChatFallback` uni xatosiz chiroyli javob sifatida ko'rsatadi.
+1. **👁 Vision Ko'zlar — Nativ Skrinshot + Set-of-Mark (SoM):**
+   - Android 11+ (`AccessibilityService.takeScreenshot`) orqali hech qanday ortiqcha ruxsat oynasisiz ekranni ko'radi.
+   - [`SetOfMarkAnnotator`](app/src/main/java/com/phoneagent/app/control/SetOfMarkAnnotator.kt) interaktiv tugma va maydonlar ustiga rangli ramkalar va `[1]`, `[2]`, `[3]` raqamli nishonlarni chizib, siqilgan JPEG sifatida multimodal modelga (Gemini 2.5 Flash/Pro yoki OpenAI Vision) yuboradi.
+   - **Maxfiylik himoyasi:** Parol maydonlari (`password == true`) skrinshot ustida avtomatik qora to'rtburchak bilan yopiladi!
+   - **3 xil rejim:** `O'chiq (Matn)`, `Aqlli Avto` (WebView, ikonkali ekran yoki qotib qolishda avtomatik Vision yoqiladi) va `Har doim Vision`.
 
-2. **Haqiqiy "Gemini Live" Uzluksiz Ovozli Suhbat Rejimi:**
-   - Asosiy ekranda hamda suzuvchi tugma ichida **✨ Live** tugmasi qo'shildi.
-   - AI javobni ovoz chiqarib (TTS) o'qib bo'lishi bilan mikrofon avtomatik qayta tinglashga o'tadi (*hands-free*).
-   - **Barge-in (Gapni bo'lish):** AI gapirayotganda bosilsa darhol to'xtab sizni eshitadi. `"to'xta"`, `"yetarli"`, `"stop"` deyish orqali Live rejim yakunlanadi.
-
-3. **Cloud AI Audio STT 2.0 (O'zbek tili uchun yuqori aniqlik):**
-   - Standart Android STT'dan tashqari **Cloud AI Audio** rejimi qo'shildi (`WavAudioRecorder` + `CloudSttProvider`):
-     - **Google Gemini** tanlanganda: to'g'ridan-to'g'ri Gemini Audio multimodal tahlili orqali o'zbekcha va aralash nutqni juda aniq matnga aylantiradi.
-     - **OpenAI / Groq** tanlanganda: `whisper-large-v3-turbo` / `whisper-1` ishlatiladi.
-
-4. **Yaxshilangan Suzuvchi Yordamchi Oynasi (`OverlayHudService` 2.0):**
-   - Suzuvchi kartaga **✨ Live** tugmasi, **⌨️ tezkor matn kiritish** (boshqa ilovalardan fokusni o'g'irlamaydigan aqlli rejimda) va **1 bosishda ishlaydigan tezkor buyruq chiplari** qo'shildi.
+2. **Yana ham Qulaylashtirilgan UI / UX:**
+   - **1 bosishda Mavzu (Kun / Tun / Avto):** Yuqori paneldan yoki sozlamalardan yorug' va tungi rejimni darhol almashtirish.
+   - **Chat ichida Tezkor Sozlash oynasi (`Quick Tuning Sheet`):** Suhbatdan chiqmasdan `Max Steps`, `Vision Mode`, `Cloud AI Audio STT` va `TTS` ni boshqarish.
+   - **Kategoriyalangan Tezkor Shablonlar (`⚡`):** `💬 Suhbat`, `📱 Tizim`, `👁 Vision & Ilovalar` va `⭐ Saqlanganlar` — suhbat davomida ham `⚡` tugmasi orqali ochiladi.
+   - **Boyitilgan xabar kartalari:** Har bir xabarda **📋 Nusxalash**, **✎ Tahrirlash**, **↻ Qayta yuborish**, **🔊 O'qish**, vaqt belgisi, pastga tushish tugmasi (`↓`) va tozalashni tasdiqlash oynasi.
+   - **Ixcham Sozlamalar va Filtrlangan Tarix:** Keraksiz uzun ro'yxatlar yig'iluvchi (collapsible) bo'limlarga joylandi; Tarix bo'limiga `Chat`, `Amallar`, `Vision`, `Xatolar` filtrlari qo'shildi.
 
 ## Yig'ish va Testlash (Build & Test)
 

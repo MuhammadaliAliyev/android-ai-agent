@@ -1,5 +1,6 @@
 package com.phoneagent.app.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,11 +15,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,13 +54,28 @@ fun ActionLogsScreen(
     val isUz = settings.language == "uz"
     val logs by vm.logs.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
+    var filterIndex by rememberSaveable { mutableIntStateOf(0) }
 
-    val filtered = remember(logs, query) {
-        if (query.isBlank()) logs
-        else logs.filter {
-            it.userGoal.contains(query, ignoreCase = true) ||
-                it.action.contains(query, ignoreCase = true) ||
-                it.thought.contains(query, ignoreCase = true)
+    val filterLabels = if (isUz) {
+        listOf("Barchasi", "💬 Chat", "⚡ Amallar", "👁 Vision", "⚠️ Xatolar")
+    } else {
+        listOf("All", "💬 Chat", "⚡ Actions", "👁 Vision", "⚠️ Errors")
+    }
+
+    val filtered = remember(logs, query, filterIndex) {
+        logs.filter { log ->
+            val matchesFilter = when (filterIndex) {
+                1 -> log.action.equals("chat", ignoreCase = true)
+                2 -> !log.action.equals("chat", ignoreCase = true)
+                3 -> log.action.contains("👁")
+                4 -> log.status.uppercase() in setOf("FAILED", "BLOCKED", "CANCELLED", "RETRY")
+                else -> true
+            }
+            val matchesQuery = query.isBlank() ||
+                log.userGoal.contains(query, ignoreCase = true) ||
+                log.action.contains(query, ignoreCase = true) ||
+                log.thought.contains(query, ignoreCase = true)
+            matchesFilter && matchesQuery
         }
     }
 
@@ -70,7 +89,7 @@ fun ActionLogsScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = if (isUz) "Amallar tarixi (${logs.size})" else "Action Logs (${logs.size})",
+                text = if (isUz) "Amallar tarixi (${filtered.size})" else "Action Logs (${filtered.size})",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
@@ -94,12 +113,29 @@ fun ActionLogsScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            filterLabels.forEachIndexed { idx, label ->
+                FilterChip(
+                    selected = filterIndex == idx,
+                    onClick = { filterIndex = idx },
+                    label = { Text(label) }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
 
         if (filtered.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    text = if (isUz) "Hozircha bajarilgan amallar yo'q" else "No action logs yet",
+                    text = if (isUz) "Mos keluvchi amallar topilmadi" else "No matching action logs",
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

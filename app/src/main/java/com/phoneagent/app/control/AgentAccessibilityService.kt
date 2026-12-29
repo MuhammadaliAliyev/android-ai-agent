@@ -5,21 +5,29 @@ import android.accessibilityservice.GestureDescription
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 class AgentAccessibilityService : AccessibilityService() {
 
     private val parser = UiTreeParser()
     private var lastNodeMap: Map<Int, AccessibilityNodeInfo> = emptyMap()
+    private var lastCompactNodes: List<CompactUiNode> = emptyList()
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -61,9 +69,86 @@ class AgentAccessibilityService : AccessibilityService() {
             _currentPackage.value = activePkg
         }
 
-        val (json, map) = parser.parseRoots(roots, redactSensitiveData)
-        lastNodeMap = map
-        return json
+        val snapshot = parser.parseSnapshot(roots, redactSensitiveData)
+        lastNodeMap = snapshot.nodeMap
+        lastCompactNodes = snapshot.nodes
+        return snapshot.json
+    }
+
+    fun getLastCompactNodes(): List<CompactUiNode> = lastCompactNodes
+
+    fun getScreenSize(): Pair<Int, Int> {
+        val dm = resources.displayMetrics
+        return dm.widthPixels to dm.heightPixels
+    }
+
+    /**
+     * Captures a native screenshot on Android 11+ (API 30+) without requiring MediaProjection
+     * permission dialogs, blacks out any password boxes, and overlays Set-of-Mark `[id]` badges.
+     */
+    suspend fun captureAnnotatedVisionFrame(
+        redactPasswords: Boolean = true
+    ): AnnotatedVisionFrame? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val rawBitmap = captureRawScreenshotBitmap() ?: return null
+        return withContext(Dispatchers.Default) {
+            try {
+                SetOfMarkAnnotator.annotateToJpegBase64(
+                    source = rawBitmap,
+                    nodes = lastCompactNodes,
+                    redactPasswords = redactPasswords
+                )
+            } finally {
+                runCatching { rawBitmap.recycle() }
+            }
+        }
+    }
+
+    private suspend fun captureRawScreenshotBitmap(): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        onBeforeScreenshotCapture?.invoke()
+        // Brief pause so floating overlay can fade to invisible before capture
+        if (onBeforeScreenshotCapture != null) {
+            delay(45)
+        }
+        return try {
+            withTimeoutOrNull(2500L) {
+                suspendCancellableCoroutine { cont ->
+                    runCatching {
+                        takeScreenshot(
+                            Display.DEFAULT_DISPLAY,
+                            mainExecutor,
+                            object : TakeScreenshotCallback {
+                                override fun onSuccess(screenshot: ScreenshotResult) {
+                                    val swBitmap = try {
+                                        screenshot.hardwareBuffer.use { hwBuffer ->
+                                            val hwBitmap = Bitmap.wrapHardwareBuffer(
+                                                hwBuffer,
+                                                screenshot.colorSpace
+                                            )
+                                            val copy = hwBitmap?.copy(Bitmap.Config.ARGB_8888, true)
+                                            hwBitmap?.recycle()
+                                            copy
+                                        }
+                                    } catch (_: Throwable) {
+                                        null
+                                    }
+                                    if (cont.isActive) cont.resume(swBitmap)
+                                }
+
+                                override fun onFailure(errorCode: Int) {
+                                    if (cont.isActive) cont.resume(null)
+                                }
+                            }
+                        )
+                    }.onFailure {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            }
+        } finally {
+            onAfterScreenshotCapture?.invoke()
+        }
     }
 
     private fun collectObservableWindowRoots(): List<AccessibilityNodeInfo> {
@@ -71,7 +156,6 @@ class AgentAccessibilityService : AccessibilityService() {
         if (allWindows.isEmpty()) return emptyList()
 
         val roots = mutableListOf<AccessibilityNodeInfo>()
-        // Prefer application windows and non-PhoneAgent overlays/dialogs so modals are visible
         for (win in allWindows) {
             val type = win.type
             if (type != AccessibilityWindowInfo.TYPE_APPLICATION &&
@@ -81,9 +165,7 @@ class AgentAccessibilityService : AccessibilityService() {
             }
             val root = runCatching { win.root }.getOrNull() ?: continue
             val rootPkg = root.packageName?.toString().orEmpty()
-            // Ignore our own overlay window if another app is active
             if (rootPkg == packageName && !win.isActive) continue
-            // Skip SystemUI status/navigation bars unless it's an active notification shade/dialog
             if (rootPkg == "com.android.systemui" && !win.isActive) continue
             roots.add(root)
         }
@@ -123,7 +205,6 @@ class AgentAccessibilityService : AccessibilityService() {
         if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
             return true
         }
-        // Fallback for WebView / custom editors that reject ACTION_SET_TEXT: copy + ACTION_PASTE
         return if (setClipboard(text)) {
             node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
         } else {
@@ -233,6 +314,9 @@ class AgentAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: AgentAccessibilityService? = null
             internal set
+
+        var onBeforeScreenshotCapture: (() -> Unit)? = null
+        var onAfterScreenshotCapture: (() -> Unit)? = null
 
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected

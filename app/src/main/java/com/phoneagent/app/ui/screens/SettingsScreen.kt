@@ -24,8 +24,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -52,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +69,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.phoneagent.app.data.CloudProviderType
 import com.phoneagent.app.data.SttEngine
+import com.phoneagent.app.data.ThemeMode
+import com.phoneagent.app.data.VisionMode
 import com.phoneagent.app.overlay.OverlayHudService
 import com.phoneagent.app.ui.MainViewModel
 import kotlinx.coroutines.Dispatchers
@@ -90,6 +97,10 @@ fun SettingsScreen(vm: MainViewModel) {
     var isImportingModel by remember { mutableStateOf(false) }
     var modelImportFeedback by remember { mutableStateOf<String?>(null) }
     var newProtectedPkg by remember { mutableStateOf("") }
+
+    var showAdvancedTiming by rememberSaveable { mutableStateOf(false) }
+    var showProtectedAppsList by rememberSaveable { mutableStateOf(false) }
+    var showLocalSlmSection by rememberSaveable { mutableStateOf(false) }
 
     val (usedRamMb, totalRamMb) = remember(isLocalLoaded) { vm.getMemorySummaryMb() }
 
@@ -128,14 +139,72 @@ fun SettingsScreen(vm: MainViewModel) {
             fontWeight = FontWeight.Bold
         )
 
-        // SECTION 1: AGENT EXECUTION CONTROLS
+        // SECTION 1: VISION (SET-OF-MARK) & AGENT EXECUTION CONTROLS
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.RemoveRedEye,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isUz) "Vision Ko'zlar va Agent Boshqaruvi" else "Vision Eyes & Agent Execution",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
                 Text(
-                    text = if (isUz) "Agent Boshqaruvi (Max Steps va Tezlik)" else "Agent Execution (Max Steps & Timing)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    text = if (isUz) "Ekran ko'rish rejimi (Set-of-Mark Vision):"
+                    else "Screen Observation Mode (Set-of-Mark Vision):",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
                 )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.visionMode == VisionMode.OFF,
+                        onClick = { vm.updateSettings { it.copy(visionMode = VisionMode.OFF) } },
+                        label = { Text(if (isUz) "O'chiq (Matn)" else "Off (Text)") },
+                        modifier = Modifier.testTag("vision_off_chip")
+                    )
+                    FilterChip(
+                        selected = settings.visionMode == VisionMode.AUTO_FALLBACK,
+                        onClick = { vm.updateSettings { it.copy(visionMode = VisionMode.AUTO_FALLBACK) } },
+                        label = { Text(if (isUz) "Aqlli Avto" else "Smart Auto") },
+                        modifier = Modifier.testTag("vision_auto_chip")
+                    )
+                    FilterChip(
+                        selected = settings.visionMode == VisionMode.ALWAYS,
+                        onClick = { vm.updateSettings { it.copy(visionMode = VisionMode.ALWAYS) } },
+                        label = { Text(if (isUz) "Har doim Vision" else "Always Vision") },
+                        modifier = Modifier.testTag("vision_always_chip")
+                    )
+                }
+                Text(
+                    text = when (settings.visionMode) {
+                        VisionMode.AUTO_FALLBACK -> if (isUz) {
+                            "Oddiy ekranlarda tezkor matn rejimi, qiyin/ikonkali yoki WebView ekranlarda esa avtomatik raqamlangan skrinshot (Set-of-Mark) yoqiladi."
+                        } else {
+                            "Fast UI-tree by default; automatically captures numbered Set-of-Mark screenshots on WebViews, unlabeled icons, or stuck screens."
+                        }
+                        VisionMode.ALWAYS -> if (isUz) {
+                            "Har bir boshqaruv qadamida raqamlangan skrinshot tahlil qilinadi (eng yuqori aniqlik)."
+                        } else {
+                            "Captures a numbered Set-of-Mark screenshot on every control step for maximum visual accuracy."
+                        }
+                        VisionMode.OFF -> if (isUz) {
+                            "Faqat matnli UI daraxti ishlatiladi (eng tejamkor va tez)."
+                        } else {
+                            "Uses only text UI hierarchy (fastest & lowest token usage)."
+                        }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                HorizontalDivider()
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -188,142 +257,102 @@ fun SettingsScreen(vm: MainViewModel) {
                     }
                 }
 
-                HorizontalDivider()
+                // Collapsible Advanced Timing section
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showAdvancedTiming = !showAdvancedTiming }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isUz) "Qo'shimcha tezlik parametrlari (${settings.stepDelayMs} ms)"
+                        else "Advanced Timing (${settings.stepDelayMs} ms)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        if (showAdvancedTiming) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
 
-                Text(
-                    text = if (isUz) "Qadamlar orasidagi kutish: ${settings.stepDelayMs} ms"
-                    else "Delay between steps: ${settings.stepDelayMs} ms",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Slider(
-                    value = settings.stepDelayMs.toFloat(),
-                    onValueChange = { v ->
-                        val rounded = ((v / 100f).roundToInt() * 100).coerceIn(300, 3000)
-                        vm.updateSettings { it.copy(stepDelayMs = rounded) }
-                    },
-                    valueRange = 300f..3000f
-                )
+                if (showAdvancedTiming) {
+                    Text(
+                        text = if (isUz) "Qadamlar orasidagi kutish: ${settings.stepDelayMs} ms"
+                        else "Delay between steps: ${settings.stepDelayMs} ms",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Slider(
+                        value = settings.stepDelayMs.toFloat(),
+                        onValueChange = { v ->
+                            val rounded = ((v / 100f).roundToInt() * 100).coerceIn(300, 3000)
+                            vm.updateSettings { it.copy(stepDelayMs = rounded) }
+                        },
+                        valueRange = 300f..3000f
+                    )
 
-                Text(
-                    text = if (isUz) "Qotib qolishni aniqlash: ${settings.loopThreshold} ta bir xil ekran"
-                    else "Stuck loop threshold: ${settings.loopThreshold} identical screens",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Slider(
-                    value = settings.loopThreshold.toFloat(),
-                    onValueChange = { v ->
-                        vm.updateSettings { it.copy(loopThreshold = v.roundToInt()) }
-                    },
-                    valueRange = 2f..6f,
-                    steps = 3
-                )
+                    Text(
+                        text = if (isUz) "Qotib qolishni aniqlash: ${settings.loopThreshold} ta bir xil ekran"
+                        else "Stuck loop threshold: ${settings.loopThreshold} identical screens",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Slider(
+                        value = settings.loopThreshold.toFloat(),
+                        onValueChange = { v ->
+                            vm.updateSettings { it.copy(loopThreshold = v.roundToInt()) }
+                        },
+                        valueRange = 2f..6f,
+                        steps = 3
+                    )
+                }
             }
         }
 
-        // SECTION 2: v2.1 PRIVACY & SECURITY SHIELD
+        // SECTION 2: APPEARANCE, LANGUAGE, FLOATING BUBBLE & VOICE
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Shield, contentDescription = null, tint = Color(0xFF16A34A))
+                    Icon(
+                        Icons.Default.Palette,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary
+                    )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (isUz) "Maxfiylik va Xavfsizlik (v2.1)" else "Privacy & Security Guard (v2.1)",
+                        text = if (isUz) "Ko'rinish, Til va Ovoz" else "Appearance, Language & Voice",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
-                SettingSwitchRow(
-                    title = if (isUz) "Parol, Karta va OTP kodlarni niqoblash" else "Redact Passwords, Cards & OTP Codes",
-                    subtitle = if (isUz) "Cloud AI ga yuborishdan oldin parol, karta raqami va SMS kodlarni avtomatik yashiradi"
-                    else "Automatically masks password fields, card numbers, and OTP codes before sending to Cloud API",
-                    checked = settings.redactSensitiveData,
-                    onCheckedChange = { checked ->
-                        vm.updateSettings { it.copy(redactSensitiveData = checked) }
-                    },
-                    switchTag = "redact_sensitive_switch"
-                )
-
-                SettingSwitchRow(
-                    title = if (isUz) "Xavfsizlik tasdig'i (Safety Guardrail)" else "Sensitive Action Confirmation",
-                    subtitle = if (isUz) "To'lov, o'chirish va yakuniy xabar yuborishdan oldin tasdiq so'rash"
-                    else "Ask Confirm / Cancel before payments, deletions, or sending final messages",
-                    checked = settings.safetyConfirmEnabled,
-                    onCheckedChange = { checked ->
-                        vm.updateSettings { it.copy(safetyConfirmEnabled = checked) }
-                    }
-                )
-
-                SettingSwitchRow(
-                    title = if (isUz) "Bank va to'lov ilovalarini himoyalash" else "Protect Banking & Payment Apps",
-                    subtitle = if (isUz) "Payme, Click, Uzum Bank kabi ilovalar ochiq bo'lsa agent ruxsatsiz ishlamaydi"
-                    else "Pause and require explicit approval whenever a banking/payment app is in foreground",
-                    checked = settings.protectBankingApps,
-                    onCheckedChange = { checked ->
-                        vm.updateSettings { it.copy(protectBankingApps = checked) }
-                    },
-                    switchTag = "protect_banking_switch"
-                )
-
-                if (settings.protectBankingApps) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = newProtectedPkg,
-                            onValueChange = { newProtectedPkg = it },
-                            label = { Text(if (isUz) "Ilova paket nomi (masalan: uz.dida.payme)" else "Package name to protect") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        FilledTonalButton(
-                            onClick = {
-                                if (newProtectedPkg.isNotBlank()) {
-                                    vm.addProtectedPackage(newProtectedPkg)
-                                    newProtectedPkg = ""
-                                }
-                            }
-                        ) {
-                            Text(if (isUz) "Qo'shish" else "Add")
-                        }
-                    }
-
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        settings.protectedPackages.forEach { pkg ->
-                            InputChip(
-                                selected = false,
-                                onClick = {},
-                                label = { Text(pkg, style = MaterialTheme.typography.labelSmall) },
-                                trailingIcon = {
-                                    Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = "Remove $pkg",
-                                        modifier = Modifier
-                                            .size(15.dp)
-                                            .clickable { vm.removeProtectedPackage(pkg) }
-                                    )
-                                }
-                            )
-                        }
-                    }
-
-                    TextButton(onClick = { vm.resetProtectedPackages() }) {
-                        Text(if (isUz) "Standart bank ilovalarini tiklash" else "Reset default banking apps")
-                    }
-                }
-            }
-        }
-
-        // SECTION 3: BACKGROUND FLOATING BUBBLE & VOICE SETTINGS
-        ElevatedCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = if (isUz) "Fonda ishlash, Til va Ovoz" else "Background Bubble, Language & Voice",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    text = if (isUz) "Ilova mavzusi (Theme):" else "App Theme:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.themeMode == ThemeMode.SYSTEM,
+                        onClick = { vm.updateSettings { it.copy(themeMode = ThemeMode.SYSTEM) } },
+                        label = { Text(if (isUz) "Avto" else "System") },
+                        modifier = Modifier.testTag("theme_system_chip")
+                    )
+                    FilterChip(
+                        selected = settings.themeMode == ThemeMode.LIGHT,
+                        onClick = { vm.updateSettings { it.copy(themeMode = ThemeMode.LIGHT) } },
+                        label = { Text(if (isUz) "Yorug'" else "Light") },
+                        modifier = Modifier.testTag("theme_light_chip")
+                    )
+                    FilterChip(
+                        selected = settings.themeMode == ThemeMode.DARK,
+                        onClick = { vm.updateSettings { it.copy(themeMode = ThemeMode.DARK) } },
+                        label = { Text(if (isUz) "Tungi" else "Dark") },
+                        modifier = Modifier.testTag("theme_dark_chip")
+                    )
+                }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
@@ -336,34 +365,6 @@ fun SettingsScreen(vm: MainViewModel) {
                         onClick = { vm.updateSettings { it.copy(language = "en") } },
                         label = { Text("English (EN)") }
                     )
-                }
-
-                SettingSwitchRow(
-                    title = if (isUz) "Yumaloq suzuvchi yordamchi (Gemini uslubida)" else "Floating Round Bubble in Background",
-                    subtitle = if (isUz) "Ilovadan chiqqaningizda ekranning burchagida yumaloq tugma qoladi"
-                    else "Automatically show a round corner bubble when leaving the app",
-                    checked = settings.floatingBubbleEnabled,
-                    onCheckedChange = { checked ->
-                        vm.updateSettings { it.copy(floatingBubbleEnabled = checked) }
-                        if (!checked) {
-                            OverlayHudService.sendAction(context, OverlayHudService.ACTION_DISMISS_OVERLAY)
-                        }
-                    }
-                )
-
-                if (Settings.canDrawOverlays(context)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(onClick = {
-                            OverlayHudService.sendAction(context, OverlayHudService.ACTION_PIN_BUBBLE)
-                        }) {
-                            Text(if (isUz) "Tugmani hozir ko'rsatish" else "Show Bubble Now")
-                        }
-                        OutlinedButton(onClick = {
-                            OverlayHudService.sendAction(context, OverlayHudService.ACTION_DISMISS_OVERLAY)
-                        }) {
-                            Text(if (isUz) "Yashirish" else "Hide Bubble")
-                        }
-                    }
                 }
 
                 HorizontalDivider()
@@ -387,17 +388,6 @@ fun SettingsScreen(vm: MainViewModel) {
                         modifier = Modifier.testTag("stt_cloud_chip")
                     )
                 }
-                Text(
-                    text = if (settings.sttEngine == SttEngine.CLOUD_AI_AUDIO) {
-                        if (isUz) "O'zbekcha nutqni yuqori aniqlikda tanish uchun Gemini Audio yoki Whisper API ishlatiladi."
-                        else "Uses Gemini Audio or Groq/OpenAI Whisper for high-accuracy Uzbek & multilingual speech."
-                    } else {
-                        if (isUz) "Qurilmadagi standart ovoz tanish xizmati (jonli so'zma-so'z yozish)."
-                        else "Device built-in SpeechRecognizer with live partial captions."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
 
                 if (settings.sttEngine == SttEngine.CLOUD_AI_AUDIO && settings.cloudProvider == CloudProviderType.OPENAI_COMPATIBLE) {
                     OutlinedTextField(
@@ -419,7 +409,7 @@ fun SettingsScreen(vm: MainViewModel) {
 
                 SettingSwitchRow(
                     title = if (isUz) "Ovozli buyruqni darhol bajarish" else "Auto-Run Voice Commands",
-                    subtitle = if (isUz) "Mikrofonga gapirib bo'lishingiz bilan buyruq avtomatik boshlanadi"
+                    subtitle = if (isUz) "Mikrofonga gapirib bo'lishingiz bilan darhol yuboriladi"
                     else "Immediately execute spoken commands without extra tap",
                     checked = settings.autoSendVoice,
                     onCheckedChange = { checked ->
@@ -429,21 +419,51 @@ fun SettingsScreen(vm: MainViewModel) {
 
                 SettingSwitchRow(
                     title = if (isUz) "Natijani ovoz chiqarib o'qish (TTS)" else "Speak Final Result (TTS)",
-                    subtitle = if (isUz) "Vazifa yakunlanganda ovozli xabar berish"
-                    else "Read out assistant responses aloud when completed",
+                    subtitle = if (isUz) "Javoblarni ovoz chiqarib o'qish"
+                    else "Read out assistant responses aloud",
                     checked = settings.voiceOutputEnabled,
                     onCheckedChange = { checked ->
                         vm.updateSettings { it.copy(voiceOutputEnabled = checked) }
                     }
                 )
+
+                HorizontalDivider()
+
+                SettingSwitchRow(
+                    title = if (isUz) "Yumaloq suzuvchi yordamchi (Fonda)" else "Floating Round Bubble in Background",
+                    subtitle = if (isUz) "Ilovadan chiqqaningizda burchakda yumaloq tugma qoladi"
+                    else "Automatically show a round corner bubble when leaving the app",
+                    checked = settings.floatingBubbleEnabled,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(floatingBubbleEnabled = checked) }
+                        if (!checked) {
+                            OverlayHudService.sendAction(context, OverlayHudService.ACTION_DISMISS_OVERLAY)
+                        }
+                    }
+                )
+
+                if (Settings.canDrawOverlays(context)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(onClick = {
+                            OverlayHudService.sendAction(context, OverlayHudService.ACTION_PIN_BUBBLE)
+                        }) {
+                            Text(if (isUz) "Tugmani ko'rsatish" else "Show Bubble")
+                        }
+                        OutlinedButton(onClick = {
+                            OverlayHudService.sendAction(context, OverlayHudService.ACTION_DISMISS_OVERLAY)
+                        }) {
+                            Text(if (isUz) "Yashirish" else "Hide")
+                        }
+                    }
+                }
             }
         }
 
-        // SECTION 4: CLOUD AI API SETTINGS
+        // SECTION 3: CLOUD AI & LOCAL SLM
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = if (isUz) "Cloud AI Model va API" else "Cloud AI Model & API",
+                    text = if (isUz) "AI Model va Cloud API" else "AI Model & Cloud API",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -585,83 +605,217 @@ fun SettingsScreen(vm: MainViewModel) {
                         color = if (msg.startsWith("✓")) Color(0xFF16A34A) else MaterialTheme.colorScheme.error
                     )
                 }
-            }
-        }
 
-        // SECTION 5: LOCAL SLM
-        ElevatedCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = if (isUz) "Local SLM (Telefondagi oflayn model)" else "Local SLM (On-Device MediaPipe)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                HorizontalDivider()
 
-                if (totalRamMb > 0) {
+                // Collapsible Local SLM section
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showLocalSlmSection = !showLocalSlmSection }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = buildString {
-                            append("RAM: $usedRamMb / $totalRamMb MB")
-                            if (localTokPerSec > 0f) {
-                                append(" • ")
-                                append(String.format(Locale.US, "%.1f tok/s", localTokPerSec))
-                            }
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
+                        text = if (isUz) "Local SLM (Oflayn model sozlamalari)"
+                        else "Local SLM (On-Device MediaPipe)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        if (showLocalSlmSection) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
                     )
                 }
 
-                OutlinedTextField(
-                    value = settings.localModelPath,
-                    onValueChange = { path ->
-                        vm.updateSettings { it.copy(localModelPath = path.trim()) }
-                    },
-                    label = { Text(if (isUz) "Model fayl manzili (.task / .bin)" else "Local Model Path (.task / .bin)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
-                        onClick = { modelFilePicker.launch(arrayOf("*/*")) },
-                        enabled = !isImportingModel
-                    ) {
-                        Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
+                if (showLocalSlmSection) {
+                    if (totalRamMb > 0) {
                         Text(
-                            if (isImportingModel) (if (isUz) "Yuklanmoqda..." else "Importing...")
-                            else (if (isUz) "Fayl tanlash" else "Pick Model File")
+                            text = buildString {
+                                append("RAM: $usedRamMb / $totalRamMb MB")
+                                if (localTokPerSec > 0f) {
+                                    append(" • ")
+                                    append(String.format(Locale.US, "%.1f tok/s", localTokPerSec))
+                                }
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
 
-                    if (isLocalLoaded) {
-                        OutlinedButton(onClick = { vm.unloadLocalModel() }) {
-                            Text(if (isUz) "RAM bo'shatish" else "Unload RAM")
+                    OutlinedTextField(
+                        value = settings.localModelPath,
+                        onValueChange = { path ->
+                            vm.updateSettings { it.copy(localModelPath = path.trim()) }
+                        },
+                        label = { Text(if (isUz) "Model fayl manzili (.task / .bin)" else "Local Model Path (.task / .bin)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = { modelFilePicker.launch(arrayOf("*/*")) },
+                            enabled = !isImportingModel
+                        ) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (isImportingModel) (if (isUz) "Yuklanmoqda..." else "Importing...")
+                                else (if (isUz) "Fayl tanlash" else "Pick Model File")
+                            )
+                        }
+
+                        if (isLocalLoaded) {
+                            OutlinedButton(onClick = { vm.unloadLocalModel() }) {
+                                Text(if (isUz) "RAM bo'shatish" else "Unload RAM")
+                            }
+                        }
+                    }
+
+                    modelImportFeedback?.let { fb ->
+                        Text(fb, style = MaterialTheme.typography.bodySmall)
+                    }
+
+                    Text(
+                        text = "Max Context Tokens: ${settings.localMaxTokens}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Slider(
+                        value = settings.localMaxTokens.toFloat(),
+                        onValueChange = { v ->
+                            val rounded = ((v / 128f).roundToInt() * 128).coerceIn(256, 2048)
+                            vm.updateSettings { it.copy(localMaxTokens = rounded) }
+                        },
+                        valueRange = 256f..2048f
+                    )
+                }
+            }
+        }
+
+        // SECTION 4: PRIVACY & BANKING SHIELD
+        ElevatedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Shield, contentDescription = null, tint = Color(0xFF16A34A))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isUz) "Maxfiylik va Xavfsizlik Qalqoni" else "Privacy & Security Guard",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                SettingSwitchRow(
+                    title = if (isUz) "Parol, Karta va OTP kodlarni niqoblash" else "Redact Passwords, Cards & OTP Codes",
+                    subtitle = if (isUz) "Matnda ham, Vision skrinshotlarda ham parol maydonlari qoraytirib yashiriladi"
+                    else "Masks passwords, cards & OTPs in text and blacks out password fields on Vision screenshots",
+                    checked = settings.redactSensitiveData,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(redactSensitiveData = checked) }
+                    },
+                    switchTag = "redact_sensitive_switch"
+                )
+
+                SettingSwitchRow(
+                    title = if (isUz) "Xavfsizlik tasdig'i (Safety Guardrail)" else "Sensitive Action Confirmation",
+                    subtitle = if (isUz) "To'lov, o'chirish va yakuniy xabar yuborishdan oldin tasdiq so'rash"
+                    else "Ask Confirm / Cancel before payments, deletions, or sending final messages",
+                    checked = settings.safetyConfirmEnabled,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(safetyConfirmEnabled = checked) }
+                    }
+                )
+
+                SettingSwitchRow(
+                    title = if (isUz) "Bank va to'lov ilovalarini himoyalash" else "Protect Banking & Payment Apps",
+                    subtitle = if (isUz) "Payme, Click, Uzum Bank kabi ilovalar ochiq bo'lsa agent ruxsatsiz ishlamaydi"
+                    else "Pause and require explicit approval whenever a banking/payment app is in foreground",
+                    checked = settings.protectBankingApps,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(protectBankingApps = checked) }
+                    },
+                    switchTag = "protect_banking_switch"
+                )
+
+                if (settings.protectBankingApps) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showProtectedAppsList = !showProtectedAppsList }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isUz) "Himoyalangan ilovalar ro'yxati (${settings.protectedPackages.size} ta)"
+                            else "Protected Apps List (${settings.protectedPackages.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            if (showProtectedAppsList) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    if (showProtectedAppsList) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = newProtectedPkg,
+                                onValueChange = { newProtectedPkg = it },
+                                label = { Text(if (isUz) "Paket nomi (masalan: uz.dida.payme)" else "Package name") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            FilledTonalButton(
+                                onClick = {
+                                    if (newProtectedPkg.isNotBlank()) {
+                                        vm.addProtectedPackage(newProtectedPkg)
+                                        newProtectedPkg = ""
+                                    }
+                                }
+                            ) {
+                                Text(if (isUz) "Qo'shish" else "Add")
+                            }
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            settings.protectedPackages.forEach { pkg ->
+                                InputChip(
+                                    selected = false,
+                                    onClick = {},
+                                    label = { Text(pkg, style = MaterialTheme.typography.labelSmall) },
+                                    trailingIcon = {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = "Remove $pkg",
+                                            modifier = Modifier
+                                                .size(15.dp)
+                                                .clickable { vm.removeProtectedPackage(pkg) }
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        TextButton(onClick = { vm.resetProtectedPackages() }) {
+                            Text(if (isUz) "Standart bank ilovalarini tiklash" else "Reset default banking apps")
                         }
                     }
                 }
-
-                modelImportFeedback?.let { fb ->
-                    Text(fb, style = MaterialTheme.typography.bodySmall)
-                }
-
-                Text(
-                    text = "Max Context Tokens: ${settings.localMaxTokens}",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Slider(
-                    value = settings.localMaxTokens.toFloat(),
-                    onValueChange = { v ->
-                        val rounded = ((v / 128f).roundToInt() * 128).coerceIn(256, 2048)
-                        vm.updateSettings { it.copy(localMaxTokens = rounded) }
-                    },
-                    valueRange = 256f..2048f
-                )
             }
         }
 
         Text(
-            text = "PhoneAgent AI v2.2.0",
+            text = "PhoneAgent AI v2.5.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)
