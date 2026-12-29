@@ -44,6 +44,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
@@ -159,6 +160,10 @@ fun ChatHomeScreen(
     val chatThreads by vm.chatThreads.collectAsState()
     val activeThreadId by vm.activeThreadId.collectAsState()
     val userMemories by vm.userMemories.collectAsState()
+    val pendingAttachment by vm.pendingAttachment.collectAsState()
+    val isLoadingAttachment by vm.isLoadingAttachment.collectAsState()
+    val attachmentError by vm.attachmentError.collectAsState()
+    val sharedInputText by vm.sharedInputText.collectAsState()
     val pendingConfirmation by vm.pendingConfirmation.collectAsState()
 
     val isListening by vm.voiceManager.isListening.collectAsState()
@@ -180,6 +185,22 @@ fun ChatHomeScreen(
     var showQuickTuningSheet by remember { mutableStateOf(false) }
     var showThreadsMemorySheet by remember { mutableStateOf(false) }
     var copiedMsgId by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(sharedInputText) {
+        val shared = sharedInputText
+        if (!shared.isNullOrBlank()) {
+            input = if (input.isBlank()) shared else "$input\n$shared"
+            vm.consumeSharedInputText()
+        }
+    }
+
+    val attachmentPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            vm.attachFromUri(context, uri)
+        }
+    }
 
     LaunchedEffect(copiedMsgId) {
         if (copiedMsgId != null) {
@@ -218,8 +239,8 @@ fun ChatHomeScreen(
 
     val dispatchGoal: (String) -> Unit = { rawGoal ->
         val clean = rawGoal.trim()
-        if (clean.isNotEmpty() && !isRunning) {
-            if (settings.floatingBubbleEnabled && Settings.canDrawOverlays(context)) {
+        if ((clean.isNotEmpty() || pendingAttachment != null) && !isRunning) {
+            if (settings.floatingBubbleEnabled && Settings.canDrawOverlays(context) && pendingAttachment == null) {
                 OverlayHudService.sendAction(context, OverlayHudService.ACTION_SHOW_BUBBLE)
             }
             vm.submitGoal(clean)
@@ -458,7 +479,7 @@ fun ChatHomeScreen(
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
                     !activeThreadTitle.isNullOrBlank() && chatThreads.size > 1 -> "💬 $activeThreadTitle"
-                    else -> if (isUz) "v4.2 • To'liq AI Yordamchi" else "v4.2 • Production AI Assistant"
+                    else -> if (isUz) "v4.3 • Fayl, PDF & Markdown Chat" else "v4.3 • Files, PDF & Markdown Chat"
                 }
                 Text(
                     text = subtitle,
@@ -904,7 +925,68 @@ fun ChatHomeScreen(
             }
         }
 
-        // Ergonomic Bottom Composer Bar with Quick Prompts (`⚡`), Text Input, Mic, Live, and Send/STOP
+        // Pending Attachment / Loading / Error Strip (v4.3)
+        if (isLoadingAttachment || pendingAttachment != null || attachmentError != null) {
+            Surface(
+                color = if (attachmentError != null) MaterialTheme.colorScheme.errorContainer
+                else MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isLoadingAttachment) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isUz) "Fayl tayyorlanmoqda..." else "Preparing attachment...",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else if (attachmentError != null) {
+                        Text(
+                            text = "✕ $attachmentError",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { vm.clearAttachment() }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
+                        }
+                    } else {
+                        pendingAttachment?.let { att ->
+                            val icon = when (att.kind) {
+                                com.phoneagent.app.data.AttachmentKind.IMAGE -> "🖼"
+                                com.phoneagent.app.data.AttachmentKind.PDF -> "📄"
+                                com.phoneagent.app.data.AttachmentKind.TEXT -> "📝"
+                            }
+                            val extra = att.pageInfo?.let { " ($it)" }.orEmpty()
+                            Text(
+                                text = "$icon ${att.displayName}$extra",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { vm.clearAttachment() },
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .testTag("clear_attachment_button")
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Remove attachment", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Ergonomic Bottom Composer Bar with Quick Prompts (`⚡`), Attach (`📎`), Text Input, Mic, Live, and Send/STOP
         Surface(
             tonalElevation = 3.dp,
             shadowElevation = 2.dp,
@@ -920,13 +1002,34 @@ fun ChatHomeScreen(
                 IconButton(
                     onClick = { showQuickPromptsSheet = true },
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(34.dp)
                         .testTag("quick_prompts_button")
                 ) {
                     Icon(
                         Icons.Default.Bolt,
                         contentDescription = if (isUz) "Tezkor buyruqlar" else "Quick prompts",
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                // Attach Image / PDF / Text Document button (v4.3)
+                IconButton(
+                    onClick = {
+                        attachmentPickerLauncher.launch(
+                            arrayOf("image/*", "application/pdf", "text/*", "application/json")
+                        )
+                    },
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("attach_file_button")
+                ) {
+                    Icon(
+                        Icons.Default.AttachFile,
+                        contentDescription = if (isUz) "Rasm yoki hujjat biriktirish" else "Attach image or file",
+                        tint = if (pendingAttachment != null) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 
@@ -938,8 +1041,11 @@ fun ChatHomeScreen(
                         .testTag("command_input"),
                     placeholder = {
                         Text(
-                            if (isUz) "Suhbat yoki buyruq..."
-                            else "Chat or command...",
+                            if (pendingAttachment != null) {
+                                if (isUz) "Fayl haqida savol..." else "Ask about file..."
+                            } else {
+                                if (isUz) "Suhbat yoki buyruq..." else "Chat or command..."
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -959,7 +1065,7 @@ fun ChatHomeScreen(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(
                         onSend = {
-                            if (input.isNotBlank() && !isRunning) {
+                            if ((input.isNotBlank() || pendingAttachment != null) && !isRunning) {
                                 val goal = input.trim()
                                 input = ""
                                 dispatchGoal(goal)
@@ -1045,12 +1151,12 @@ fun ChatHomeScreen(
                     FilledIconButton(
                         onClick = {
                             val goal = input.trim()
-                            if (goal.isNotEmpty()) {
+                            if (goal.isNotEmpty() || pendingAttachment != null) {
                                 input = ""
                                 dispatchGoal(goal)
                             }
                         },
-                        enabled = input.isNotBlank(),
+                        enabled = input.isNotBlank() || pendingAttachment != null,
                         modifier = Modifier
                             .size(40.dp)
                             .testTag("send_button")

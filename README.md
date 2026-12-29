@@ -1,15 +1,16 @@
-# PhoneAgent AI v4.2
+# PhoneAgent AI v4.3
 
-Autonomous Multimodal Android AI Assistant (`com.phoneagent.app`) — **Production Edition**: **Biometrik Tasdiq**, **To‘liq Zaxira (Backup & Restore)**, **Ilova ichidan GitHub Releases Yangilanish Tekshiruvi**, **Ovoz 3.0**, **Ilova Xotirasi Nazorati (Auto-Clean)**, **4-Bo‘limli Sozlamalar**, **Deep Automation 2.0**, **Ko‘p Suhbatli Chatlar**, **AES-256 Shaxsiy Xotira**, **"👁 Ekranga qara"**, **SSE Streaming Chat**, **Multi-API Auto-Fallback**, **Cloud AI TTS API**, **Local SLM 2.0**, **Vision Set-of-Mark**, va **Gemini Live Voice**.
+Autonomous Multimodal Android AI Assistant (`com.phoneagent.app`) — **Rasm/PDF/Hujjat biriktirish**, **"Share to PhoneAgent" (`ACTION_SEND`)**, **Markdown Chat (Copyable Code Blocks)**, **Biometrik Tasdiq**, **To‘liq Zaxira**, **GitHub Releases Update Checker**, **Ovoz 3.0**, **Ilova Xotirasi Nazorati**, **4-Bo‘limli Sozlamalar**, **Deep Automation 2.0**, **Ko‘p Suhbatli Chatlar**, **AES-256 Shaxsiy Xotira**, **"👁 Ekranga qara"**, **SSE Streaming Chat**, **Multi-API Auto-Fallback**, **Cloud AI TTS API**, **Local SLM 2.0**, **Vision Set-of-Mark**, va **Gemini Live Voice**.
 
-## Yangi imkoniyatlar (v4.2)
+## Yangi imkoniyatlar (v4.3)
 
-1. **🔐 Biometrik Tasdiq (`BiometricAuthHelper`):**
-   - **🛡 Xavfsizlik** bo‘limidan yoqilganda, muhim amallarni (to‘lov, o‘chirish, yakuniy xabar yuborish) tasdiqlash oldidan tizim barmoq izi, FaceID yoki ekran PIN kodini so‘raydi.
-2. **💾 To‘liq Zaxira (`FullBackupCodec`):**
-   - **🧹 Xotira** bo‘limidan barcha sozlamalar, shaxsiy xotira va makroslarni bitta JSON faylga eksport qilish va boshqa qurilmada tiklash (API kalitlar xavfsizlik uchun eksport qilinmaydi).
-3. **🔄 Ilova ichidan Yangilanish Tekshiruvi (`AppUpdateChecker`):**
-   - GitHub Releases API orqali yangi versiya mavjudligini tekshirish va 1 bosishda yuklab olish.
+1. **📎 Rasm, PDF va Hujjat Biriktirish (`AttachmentProcessor`):**
+   - Chatdan to‘g‘ridan-to‘g‘ri rasm, PDF (Android native `PdfRenderer` — qo‘shimcha kutubxonasiz, APK hajmi o‘smaydi) va matn/JSON/CSV/Markdown fayllarni yuborib tahlil va tarjima qildirish.
+   - Matn hujjatlarda parol, karta va OTP kodlar avtomatik niqoblanadi.
+2. **↗️ "PhoneAgent’ga ulashish" (`ACTION_SEND`):**
+   - Telegram, Chrome yoki galereyadagi istalgan matn, havola, rasm yoki PDF faylni *Ulashish → PhoneAgent AI* orqali 1 bosishda tahlil qildirish.
+3. **✨ Chiroyli Markdown Chat (`MarkdownChatText`):**
+   - Sarlavhalar, ro‘yxatlar, **qalin**, *kursiv*, `inline kod` va 1-bosishda **Nusxalash (Copy)** tugmali qorong‘i kod bloklari.
 
 ## Yig'ish va Testlash (Build & Test)
 

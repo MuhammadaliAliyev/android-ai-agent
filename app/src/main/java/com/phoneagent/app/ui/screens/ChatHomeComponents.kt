@@ -463,11 +463,18 @@ internal fun ChatMessageBubble(
             modifier = Modifier.widthIn(max = 332.dp)
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Text(
-                    text = msg.text,
-                    color = textColor,
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                if (msg.isUser) {
+                    Text(
+                        text = msg.text,
+                        color = textColor,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                } else {
+                    MarkdownChatText(
+                        text = msg.text,
+                        textColor = textColor
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

@@ -292,23 +292,43 @@ Safety Rule:
         return normalized in exitPhrases
     }
 
-    fun startTask(userGoal: String, onStarted: (() -> Unit)? = null) {
+    fun startTask(
+        userGoal: String,
+        attachment: com.phoneagent.app.data.ChatAttachment? = null,
+        onStarted: (() -> Unit)? = null
+    ) {
         val cleanGoal = userGoal.trim()
-        if (cleanGoal.isEmpty() || _isRunning.value) return
+        if ((cleanGoal.isEmpty() && attachment == null) || _isRunning.value) return
+
+        val effectiveGoal = cleanGoal.ifBlank {
+            val isUz = settingsRepo.settings.value.language == "uz"
+            if (isUz) "Biriktirilgan faylni tahlil qilib tushuntirib ber."
+            else "Analyze and summarize the attached file."
+        }
+        val displayUserText = if (attachment != null) {
+            val tag = if (!attachment.pageInfo.isNullOrBlank()) {
+                "📎 ${attachment.displayName} (${attachment.pageInfo})"
+            } else {
+                "📎 ${attachment.displayName}"
+            }
+            if (cleanGoal.isNotBlank()) "$tag\n$cleanGoal" else tag
+        } else {
+            effectiveGoal
+        }
 
         onStarted?.invoke()
 
         activeJob = orchestratorScope.launch {
             val threadId = settingsRepo.activeThreadId.value
             val priorContext = chatMessageDao.getRecent(limit = 12).filter { it.threadId == threadId }.takeLast(6)
-            chatMessageDao.insert(ChatMessageEntity(isUser = true, text = cleanGoal, threadId = threadId))
-            settingsRepo.touchThread(threadId, firstUserMessage = cleanGoal)
+            chatMessageDao.insert(ChatMessageEntity(isUser = true, text = displayUserText, threadId = threadId))
+            settingsRepo.touchThread(threadId, firstUserMessage = displayUserText)
 
             val cfg = settingsRepo.settings.value
             val runningLabel = if (cfg.language == "uz") "O'ylamoqda..." else "Thinking..."
             _lastResult.value = runningLabel
 
-            val result = runTask(cleanGoal, priorContext)
+            val result = runTask(effectiveGoal, priorContext, attachment)
             _lastResult.value = result
             val isErr = result.startsWith("AI Error") || result.startsWith("AI xatosi")
 
@@ -467,7 +487,8 @@ Return ONLY valid JSON: {"thought":"screen analysis","action":"chat","params":{}
 
     suspend fun runTask(
         userGoal: String,
-        priorConversation: List<ChatMessageEntity> = emptyList()
+        priorConversation: List<ChatMessageEntity> = emptyList(),
+        attachment: com.phoneagent.app.data.ChatAttachment? = null
     ): String {
         val cfg = settingsRepo.settings.value
         val isUz = cfg.language == "uz"
@@ -496,6 +517,52 @@ Return ONLY valid JSON: {"thought":"screen analysis","action":"chat","params":{}
         }
 
         try {
+            // v4.3: Direct multimodal attachment analysis (Image, PDF render, or Text/JSON/CSV file)
+            if (attachment != null) {
+                val hasImg = !attachment.imageBase64Jpeg.isNullOrBlank()
+                _isVisionActive.value = hasImg
+                updateStatus(
+                    if (isUz) "📎 ${attachment.displayName} tahlil qilinmoqda..."
+                    else "📎 Analyzing ${attachment.displayName}..."
+                )
+                val replyLang = if (isUz) "Uzbek (O'zbek tili)" else "English"
+                val memoryNote = buildMemoryContextBlock()
+                val attachSys = """
+You are PhoneAgent AI analyzing a user-attached file (${attachment.kind.name}: ${attachment.displayName}).
+Answer clearly, accurately, and concisely in $replyLang. Use clean Markdown (headings, bullets, code blocks) where helpful.
+Return ONLY valid JSON: {"thought":"attachment analysis","action":"chat","params":{},"requires_confirmation":false,"is_done":true,"message":"<your detailed answer in $replyLang>"}$memoryNote
+""".trimIndent()
+                val attachPrompt = buildString {
+                    if (conversationSummary.isNotBlank()) {
+                        appendLine("Previous Conversation:")
+                        appendLine(conversationSummary)
+                    }
+                    appendLine("Attached File: ${attachment.displayName} (${attachment.mimeType}${attachment.pageInfo?.let { ", $it" }.orEmpty()})")
+                    if (!attachment.extractedText.isNullOrBlank()) {
+                        appendLine("Extracted Document Content:")
+                        appendLine(attachment.extractedText)
+                    }
+                    appendLine("User Request: $userGoal")
+                }
+                val provider = llmRouter.activeProvider(1, requiresVision = hasImg)
+                val rawRes = provider.generateNextAction(
+                    systemPrompt = attachSys,
+                    userPrompt = attachPrompt,
+                    imageBase64Jpeg = attachment.imageBase64Jpeg
+                )
+                val raw = rawRes.getOrElse { err ->
+                    val errMsg = err.message ?: "LLM error"
+                    recordStep(userGoal, 1, errMsg, "error", "FAILED", hasImg)
+                    updateStatus(if (isUz) "Xatolik" else "Error")
+                    return if (isUz) "AI xatosi: $errMsg" else "AI Error: $errMsg"
+                }
+                val parsed = StrictActionParser.parseOrChatFallback(raw)
+                val answer = parsed.getOrNull()?.message?.trim().orEmpty().ifBlank { raw.trim() }
+                recordStep(userGoal, 1, "Analyzed attachment: ${attachment.displayName}", "chat", "SUCCESS", hasImg)
+                updateStatus(if (isUz) "Tayyor" else "Ready")
+                return answer
+            }
+
             // v3.8: Fast SSE streaming path for pure conversational chat when CloudApiProvider is active
             if (cfg.streamingChatEnabled && isPureConversationalPrompt(userGoal)) {
                 val initialProvider = llmRouter.activeProvider(1, requiresVision = false)

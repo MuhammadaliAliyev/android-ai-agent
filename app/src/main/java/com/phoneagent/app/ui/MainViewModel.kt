@@ -94,9 +94,57 @@ class MainViewModel @Inject constructor(
     private val _modelsFetchStatus = MutableStateFlow<String?>(null)
     val modelsFetchStatus: StateFlow<String?> = _modelsFetchStatus
 
+    private val _pendingAttachment = MutableStateFlow<com.phoneagent.app.data.ChatAttachment?>(null)
+    val pendingAttachment: StateFlow<com.phoneagent.app.data.ChatAttachment?> = _pendingAttachment
+
+    private val _isLoadingAttachment = MutableStateFlow(false)
+    val isLoadingAttachment: StateFlow<Boolean> = _isLoadingAttachment
+
+    private val _attachmentError = MutableStateFlow<String?>(null)
+    val attachmentError: StateFlow<String?> = _attachmentError
+
+    private val _sharedInputText = MutableStateFlow<String?>(null)
+    val sharedInputText: StateFlow<String?> = _sharedInputText
+
     fun submitGoal(goal: String) {
-        if (goal.isBlank() || isRunning.value) return
-        orchestrator.startTask(goal)
+        val attachment = _pendingAttachment.value
+        if ((goal.isBlank() && attachment == null) || isRunning.value) return
+        _pendingAttachment.value = null
+        _attachmentError.value = null
+        orchestrator.startTask(goal, attachment = attachment)
+    }
+
+    fun attachFromUri(context: android.content.Context, uri: android.net.Uri) {
+        viewModelScope.launch {
+            _isLoadingAttachment.value = true
+            _attachmentError.value = null
+            val res = com.phoneagent.app.data.AttachmentProcessor.loadFromUri(
+                context = context,
+                uri = uri,
+                redactSensitiveData = settings.value.redactSensitiveData
+            )
+            res.fold(
+                onSuccess = { _pendingAttachment.value = it },
+                onFailure = { err -> _attachmentError.value = err.message ?: "Could not load attachment" }
+            )
+            _isLoadingAttachment.value = false
+        }
+    }
+
+    fun clearAttachment() {
+        _pendingAttachment.value = null
+        _attachmentError.value = null
+    }
+
+    fun receiveSharedText(text: String) {
+        val clean = text.trim()
+        if (clean.isNotEmpty()) {
+            _sharedInputText.value = clean
+        }
+    }
+
+    fun consumeSharedInputText() {
+        _sharedInputText.value = null
     }
 
     fun startScreenQa(question: String = "") {

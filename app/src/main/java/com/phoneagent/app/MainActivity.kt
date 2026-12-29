@@ -186,9 +186,25 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(OverlayHudService.EXTRA_REQUEST_MIC, false) == true) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(OverlayHudService.EXTRA_REQUEST_MIC, false)) {
             pendingMicRequestFromOverlay = true
             intent.removeExtra(OverlayHudService.EXTRA_REQUEST_MIC)
+        }
+        if (intent.action == Intent.ACTION_SEND) {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+            if (!sharedText.isNullOrBlank()) {
+                vm.receiveSharedText(sharedText)
+            }
+            val sharedUri: android.net.Uri? = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            if (sharedUri != null) {
+                vm.attachFromUri(applicationContext, sharedUri)
+            }
         }
     }
 
