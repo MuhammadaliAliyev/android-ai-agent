@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.phoneagent.app.safety.SafetyGuardrail
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +30,9 @@ data class AgentSettings(
     val temperature: Float = 0.1f,
     val localMaxTokens: Int = 1024,
     val safetyConfirmEnabled: Boolean = true,
+    val redactSensitiveData: Boolean = true,
+    val protectBankingApps: Boolean = true,
+    val protectedPackages: List<String> = SafetyGuardrail.DEFAULT_PROTECTED_PACKAGES.sorted(),
     val voiceOutputEnabled: Boolean = true,
     val autoSendVoice: Boolean = true,
     val floatingBubbleEnabled: Boolean = true,
@@ -40,7 +44,11 @@ data class AgentSettings(
         stepDelayMs = stepDelayMs.coerceIn(300, 3000),
         loopThreshold = loopThreshold.coerceIn(2, 6),
         temperature = temperature.coerceIn(0.0f, 1.0f),
-        localMaxTokens = localMaxTokens.coerceIn(256, 2048)
+        localMaxTokens = localMaxTokens.coerceIn(256, 2048),
+        protectedPackages = protectedPackages
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .distinct()
     )
 }
 
@@ -64,6 +72,14 @@ class SettingsRepository(
             emptyList()
         }
 
+        val rawProtected = prefs.getString("protected_packages", null)
+        val parsedProtected = if (!rawProtected.isNullOrBlank()) {
+            runCatching { json.decodeFromString<List<String>>(rawProtected) }
+                .getOrDefault(SafetyGuardrail.DEFAULT_PROTECTED_PACKAGES.sorted())
+        } else {
+            SafetyGuardrail.DEFAULT_PROTECTED_PACKAGES.sorted()
+        }
+
         return AgentSettings(
             aiMode = runCatching {
                 AiMode.valueOf(prefs.getString("ai_mode", AiMode.CLOUD_API.name) ?: AiMode.CLOUD_API.name)
@@ -84,6 +100,9 @@ class SettingsRepository(
             temperature = prefs.getFloat("temperature", 0.1f),
             localMaxTokens = prefs.getInt("local_max_tokens", 1024),
             safetyConfirmEnabled = prefs.getBoolean("safety_confirm", true),
+            redactSensitiveData = prefs.getBoolean("redact_sensitive_data", true),
+            protectBankingApps = prefs.getBoolean("protect_banking_apps", true),
+            protectedPackages = parsedProtected,
             voiceOutputEnabled = prefs.getBoolean("voice_output", true),
             autoSendVoice = prefs.getBoolean("auto_send_voice", true),
             floatingBubbleEnabled = prefs.getBoolean("floating_bubble", true),
@@ -107,6 +126,9 @@ class SettingsRepository(
             .putFloat("temperature", updated.temperature)
             .putInt("local_max_tokens", updated.localMaxTokens)
             .putBoolean("safety_confirm", updated.safetyConfirmEnabled)
+            .putBoolean("redact_sensitive_data", updated.redactSensitiveData)
+            .putBoolean("protect_banking_apps", updated.protectBankingApps)
+            .putString("protected_packages", json.encodeToString(updated.protectedPackages))
             .putBoolean("voice_output", updated.voiceOutputEnabled)
             .putBoolean("auto_send_voice", updated.autoSendVoice)
             .putBoolean("floating_bubble", updated.floatingBubbleEnabled)

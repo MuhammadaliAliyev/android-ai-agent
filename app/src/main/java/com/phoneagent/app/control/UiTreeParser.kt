@@ -2,6 +2,7 @@ package com.phoneagent.app.control
 
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
+import com.phoneagent.app.safety.SensitiveDataRedactor
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -14,6 +15,9 @@ data class CompactUiNode(
     val desc: String? = null,
     val clickable: Boolean = false,
     val editable: Boolean = false,
+    val scrollable: Boolean = false,
+    val checked: Boolean = false,
+    val password: Boolean = false,
     val bounds: List<Int>
 )
 
@@ -22,24 +26,59 @@ class UiTreeParser {
     private val nodeMap = mutableMapOf<Int, AccessibilityNodeInfo>()
     private var nextId = 1
 
-    fun parse(root: AccessibilityNodeInfo?): Pair<String, Map<Int, AccessibilityNodeInfo>> {
+    fun parse(
+        root: AccessibilityNodeInfo?,
+        redactSensitiveData: Boolean = true
+    ): Pair<String, Map<Int, AccessibilityNodeInfo>> {
+        if (root == null) return "[]" to emptyMap()
+        return parseRoots(listOf(root), redactSensitiveData)
+    }
+
+    fun parseRoots(
+        roots: List<AccessibilityNodeInfo>,
+        redactSensitiveData: Boolean = true
+    ): Pair<String, Map<Int, AccessibilityNodeInfo>> {
         nodeMap.clear()
         nextId = 1
-        if (root == null) return "[]" to emptyMap()
+        if (roots.isEmpty()) return "[]" to emptyMap()
 
         val nodes = mutableListOf<CompactUiNode>()
-        traverse(root, nodes)
+        for (root in roots) {
+            traverse(root, nodes, redactSensitiveData)
+        }
         return json.encodeToString(nodes) to nodeMap.toMap()
     }
 
-    private fun traverse(node: AccessibilityNodeInfo, out: MutableList<CompactUiNode>) {
+    private fun traverse(
+        node: AccessibilityNodeInfo,
+        out: MutableList<CompactUiNode>,
+        redactSensitiveData: Boolean
+    ) {
         if (!node.isVisibleToUser) return
+        if (out.size >= MAX_NODES) return
 
-        val text = node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-        val desc = node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-        val isInteractive = node.isClickable || node.isEditable || node.isCheckable || node.isLongClickable
+        val isPassword = node.isPassword
+        val rawText = node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        val rawDesc = node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
 
-        if (isInteractive || text != null || desc != null) {
+        val safeText = SensitiveDataRedactor.redact(
+            text = rawText,
+            isPasswordField = isPassword,
+            enabled = redactSensitiveData
+        )
+        val safeDesc = SensitiveDataRedactor.redact(
+            text = rawDesc,
+            isPasswordField = false,
+            enabled = redactSensitiveData
+        )
+
+        val isInteractive = node.isClickable ||
+            node.isEditable ||
+            node.isCheckable ||
+            node.isLongClickable ||
+            node.isScrollable
+
+        if (isInteractive || safeText != null || safeDesc != null) {
             val rect = Rect()
             node.getBoundsInScreen(rect)
             if (rect.width() > 0 && rect.height() > 0) {
@@ -50,10 +89,13 @@ class UiTreeParser {
                     CompactUiNode(
                         id = id,
                         cls = shortClass,
-                        text = text?.take(80),
-                        desc = desc?.take(80),
+                        text = safeText?.take(100),
+                        desc = safeDesc?.take(100),
                         clickable = node.isClickable,
                         editable = node.isEditable,
+                        scrollable = node.isScrollable,
+                        checked = node.isChecked,
+                        password = isPassword,
                         bounds = listOf(rect.left, rect.top, rect.right, rect.bottom)
                     )
                 )
@@ -61,8 +103,13 @@ class UiTreeParser {
         }
 
         for (i in 0 until node.childCount) {
+            if (out.size >= MAX_NODES) break
             val child = node.getChild(i) ?: continue
-            traverse(child, out)
+            traverse(child, out, redactSensitiveData)
         }
+    }
+
+    companion object {
+        private const val MAX_NODES = 160
     }
 }

@@ -6,11 +6,14 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.phoneagent.app.agent.AgentOrchestrator
 import com.phoneagent.app.data.ActionLogDao
 import com.phoneagent.app.data.ActionLogEntity
+import com.phoneagent.app.data.ChatMessageDao
+import com.phoneagent.app.data.ChatMessageEntity
 import com.phoneagent.app.data.SettingsRepository
 import com.phoneagent.app.llm.CloudApiProvider
 import com.phoneagent.app.llm.HybridLlmRouter
@@ -41,9 +44,15 @@ class PhoneAgentComposeUiTest {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val prefs = ctx.getSharedPreferences("ui_test_prefs_${System.nanoTime()}", Context.MODE_PRIVATE)
         val settingsRepo = SettingsRepository(prefs)
-        val dao = object : ActionLogDao {
+        val logDao = object : ActionLogDao {
             override suspend fun insert(log: ActionLogEntity) {}
             override fun observeRecentLogs(): Flow<List<ActionLogEntity>> = MutableStateFlow(emptyList())
+            override suspend fun clearAll() {}
+        }
+        val chatDao = object : ChatMessageDao {
+            override suspend fun insert(message: ChatMessageEntity): Long = 1L
+            override fun observeAll(): Flow<List<ChatMessageEntity>> = MutableStateFlow(emptyList())
+            override suspend fun getRecent(limit: Int): List<ChatMessageEntity> = emptyList()
             override suspend fun clearAll() {}
         }
         val guardrail = SafetyGuardrail()
@@ -60,13 +69,14 @@ class PhoneAgentComposeUiTest {
             systemActions = mockk(relaxed = true),
             safetyGuardrail = guardrail,
             settingsRepo = settingsRepo,
-            actionLogDao = dao,
+            actionLogDao = logDao,
+            chatMessageDao = chatDao,
             voiceManager = voiceManager
         )
         return MainViewModel(
             orchestrator = orchestrator,
             settingsRepo = settingsRepo,
-            actionLogDao = dao,
+            actionLogDao = logDao,
             voiceManager = voiceManager,
             safetyGuardrail = guardrail,
             cloudApiProvider = cloudProvider,
@@ -90,7 +100,7 @@ class PhoneAgentComposeUiTest {
     }
 
     @Test
-    fun settingsScreenAllowsChangingMaxSteps() {
+    fun settingsScreenAllowsChangingMaxStepsAndPrivacyControls() {
         val vm = createViewModel()
         composeRule.setContent {
             PhoneAgentTheme {
@@ -104,5 +114,8 @@ class PhoneAgentComposeUiTest {
         composeRule.onNodeWithTag("max_steps_minus").performClick()
         composeRule.onNodeWithTag("max_steps_minus").performClick()
         composeRule.onNodeWithTag("max_steps_value").assertTextEquals("14")
+
+        composeRule.onNodeWithTag("redact_sensitive_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("protect_banking_switch").performScrollTo().assertIsDisplayed()
     }
 }

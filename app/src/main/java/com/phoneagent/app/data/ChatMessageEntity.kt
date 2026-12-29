@@ -1,0 +1,14 @@
+package com.phoneagent.app.data
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "chat_messages")
+data class ChatMessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val isUser: Boolean,
+    val text: String,
+    val isError: Boolean = false,
+    val stepsExecuted: Int = 0,
+    val timestamp: Long = System.currentTimeMillis()
+)

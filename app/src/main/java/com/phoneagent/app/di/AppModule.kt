@@ -3,6 +3,7 @@ package com.phoneagent.app.di
 import android.content.Context
 import androidx.room.Room
 import com.phoneagent.app.data.ActionLogDao
+import com.phoneagent.app.data.ChatMessageDao
 import com.phoneagent.app.data.PhoneAgentDatabase
 import dagger.Module
 import dagger.Provides
@@ -20,10 +21,15 @@ object AppModule {
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): PhoneAgentDatabase =
-        Room.databaseBuilder(context, PhoneAgentDatabase::class.java, "phone_agent.db").build()
+        Room.databaseBuilder(context, PhoneAgentDatabase::class.java, "phone_agent.db")
+            .addMigrations(PhoneAgentDatabase.MIGRATION_1_2)
+            .build()
 
     @Provides
     fun provideActionLogDao(db: PhoneAgentDatabase): ActionLogDao = db.actionLogDao()
+
+    @Provides
+    fun provideChatMessageDao(db: PhoneAgentDatabase): ChatMessageDao = db.chatMessageDao()
 
     @Provides
     @Singleton

@@ -22,6 +22,15 @@ class SafetyGuardrailTest {
     }
 
     @Test
+    fun detectsProtectedBankingAndPaymentApps() {
+        assertTrue(guardrail.isProtectedPackage("uz.dida.payme"))
+        assertTrue(guardrail.isProtectedPackage("air.com.ssdsoftwaresolutions.clickuz"))
+        assertTrue(guardrail.isProtectedPackage("uz.uzum.bank"))
+        assertFalse(guardrail.isProtectedPackage("org.telegram.messenger"))
+        assertFalse(guardrail.isProtectedPackage("com.android.settings"))
+    }
+
+    @Test
     fun approvalFlowResolvesCorrectly() = runBlocking {
         val approvalJob = async {
             guardrail.requestUserApproval("Delete photo")

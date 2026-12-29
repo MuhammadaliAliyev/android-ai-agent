@@ -4,6 +4,8 @@ import com.phoneagent.app.control.AgentAccessibilityService
 import com.phoneagent.app.control.SystemActionHandler
 import com.phoneagent.app.data.ActionLogDao
 import com.phoneagent.app.data.ActionLogEntity
+import com.phoneagent.app.data.ChatMessageDao
+import com.phoneagent.app.data.ChatMessageEntity
 import com.phoneagent.app.data.SettingsRepository
 import com.phoneagent.app.llm.AgentStepDecision
 import com.phoneagent.app.llm.HybridLlmRouter
@@ -18,9 +20,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -48,11 +52,11 @@ class AgentOrchestrator @Inject constructor(
     private val safetyGuardrail: SafetyGuardrail,
     private val settingsRepo: SettingsRepository,
     private val actionLogDao: ActionLogDao,
+    private val chatMessageDao: ChatMessageDao,
     private val voiceManager: VoiceManager
 ) {
     private val orchestratorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var activeJob: Job? = null
-    private val msgIdGen = AtomicLong(1L)
 
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning
@@ -72,8 +76,20 @@ class AgentOrchestrator @Inject constructor(
     private val _trace = MutableStateFlow<List<TraceItem>>(emptyList())
     val trace: StateFlow<List<TraceItem>> = _trace
 
-    private val _conversation = MutableStateFlow<List<ChatMessage>>(emptyList())
-    val conversation: StateFlow<List<ChatMessage>> = _conversation
+    val conversation: StateFlow<List<ChatMessage>> = chatMessageDao.observeAll()
+        .map { entities ->
+            entities.takeLast(80).map { entity ->
+                ChatMessage(
+                    id = entity.id,
+                    isUser = entity.isUser,
+                    text = entity.text,
+                    isError = entity.isError,
+                    stepsExecuted = entity.stepsExecuted,
+                    timestamp = entity.timestamp
+                )
+            }
+        }
+        .stateIn(orchestratorScope, SharingStarted.Eagerly, emptyList())
 
     @Volatile
     private var stopRequested = false
@@ -84,13 +100,17 @@ class AgentOrchestrator @Inject constructor(
 You are PhoneAgent, an autonomous Android AI Assistant capable of controlling the phone and answering user requests.
 Always write `thought` and final `message` in $replyLang.
 Return ONLY a valid JSON object matching this exact schema:
-{"thought":"short reasoning","action":"tap|tap_coordinates|long_press|input_text|scroll|global_action|open_app|open_settings|flashlight|volume|set_alarm|dial|open_sms|wait|done","params":{},"requires_confirmation":false,"is_done":false,"message":"optional final answer"}
+{"thought":"short reasoning","action":"tap|tap_coordinates|long_press|input_text|clear_text|paste_text|press_enter|scroll|swipe|global_action|open_app|open_settings|flashlight|volume|set_alarm|dial|open_sms|set_clipboard|wait|done","params":{},"requires_confirmation":false,"is_done":false,"message":"optional final answer"}
 
 Action params reference:
 - tap / long_press: {"node_id": 12}
 - tap_coordinates: {"x": 540, "y": 1200}
 - input_text: {"node_id": 5, "text": "hello"}
+- clear_text: {"node_id": 5}
+- paste_text: {"node_id": 5, "text": "optional text to copy & paste"}
+- press_enter: {"node_id": 5} (node_id optional; submits search/keyboard IME)
 - scroll: {"direction": "DOWN|UP|LEFT|RIGHT"}
+- swipe: {"x1": 500, "y1": 1500, "x2": 500, "y2": 500, "duration_ms": 300}
 - global_action: {"name": "BACK|HOME|RECENTS|NOTIFICATIONS|QUICK_SETTINGS"}
 - open_app: {"app": "Telegram"}
 - open_settings: {"panel": "WIFI|BLUETOOTH|DISPLAY|SOUND|LOCATION|BATTERY|SETTINGS"}
@@ -99,12 +119,14 @@ Action params reference:
 - set_alarm: {"hour": 7, "minute": 30, "message": "Alarm"}
 - dial: {"phone": "+998901234567"}
 - open_sms: {"phone": "+998901234567", "body": "Text"}
+- set_clipboard: {"text": "copied text"}
 - wait: {"ms": 1000}
 - done: {"message": "Final response to user"} (also set "is_done": true)
 
 Rules:
 1. If the user asks a general question or the goal is already achieved, immediately return action="done", is_done=true, and put your helpful answer in `message`.
-2. Set requires_confirmation=true before payments, money transfers, deleting data/messages, purchases, or sending final messages.
+2. After typing a search query into a search bar, use `press_enter` or tap the Search/Send button.
+3. Set requires_confirmation=true before payments, money transfers, deleting data/messages, purchases, or sending final messages.
 """.trimIndent()
     }
 
@@ -116,25 +138,33 @@ Rules:
         val cleanGoal = userGoal.trim()
         if (cleanGoal.isEmpty() || _isRunning.value) return
 
-        appendMessage(isUser = true, text = cleanGoal)
         onStarted?.invoke()
 
         activeJob = orchestratorScope.launch {
+            // Capture recent history BEFORE inserting the current user goal for multi-turn context
+            val priorContext = chatMessageDao.getRecent(limit = 6)
+            chatMessageDao.insert(ChatMessageEntity(isUser = true, text = cleanGoal))
+
             val cfg = settingsRepo.settings.value
             val runningLabel = if (cfg.language == "uz") "Bajarilmoqda..." else "Running..."
             _lastResult.value = runningLabel
-            val result = runTask(cleanGoal)
+
+            val result = runTask(cleanGoal, priorContext)
             _lastResult.value = result
             val isErr = result.startsWith("AI Error") ||
                 result.startsWith("AI xatosi") ||
                 result.contains("Accessibility Service") ||
                 result.contains("Maxsus imkoniyatlar")
-            appendMessage(
-                isUser = false,
-                text = result,
-                isError = isErr,
-                stepsExecuted = _trace.value.size
+
+            chatMessageDao.insert(
+                ChatMessageEntity(
+                    isUser = false,
+                    text = result,
+                    isError = isErr,
+                    stepsExecuted = _trace.value.size
+                )
             )
+
             if (settingsRepo.settings.value.voiceOutputEnabled) {
                 voiceManager.speak(result, settingsRepo.settings.value.language)
             }
@@ -142,7 +172,9 @@ Rules:
     }
 
     fun clearConversation() {
-        _conversation.value = emptyList()
+        orchestratorScope.launch {
+            chatMessageDao.clearAll()
+        }
         _trace.value = emptyList()
         _lastResult.value = ""
     }
@@ -160,7 +192,10 @@ Rules:
         updateStatus(stoppedText)
     }
 
-    suspend fun runTask(userGoal: String): String {
+    suspend fun runTask(
+        userGoal: String,
+        priorConversation: List<ChatMessageEntity> = emptyList()
+    ): String {
         val cfg = settingsRepo.settings.value
         val isUz = cfg.language == "uz"
 
@@ -183,10 +218,15 @@ Rules:
         OverlayHudService.onEmergencyStop = { stop() }
 
         val history = mutableListOf<String>()
+        val approvedProtectedPackages = mutableSetOf<String>()
         var lastUiSignature = ""
         var sameUiCount = 0
         val maxSteps = cfg.maxSteps
         val sysPrompt = buildSystemPrompt(cfg.language)
+        val conversationSummary = priorConversation.takeLast(4).joinToString("\n") { msg ->
+            val role = if (msg.isUser) "User" else "Assistant"
+            "$role: ${msg.text.take(180)}"
+        }
 
         try {
             for (step in 1..maxSteps) {
@@ -198,8 +238,35 @@ Rules:
                 updateStatus(
                     if (isUz) "$step/$maxSteps • Ekran kuzatilmoqda..." else "Step $step/$maxSteps • Observing..."
                 )
-                val uiJson = service.observeScreenJson()
+                val uiJson = service.observeScreenJson(redactSensitiveData = cfg.redactSensitiveData)
                 val pkg = AgentAccessibilityService.currentPackage.value
+
+                // Banking / Protected App Guardrail
+                if (cfg.protectBankingApps &&
+                    pkg.isNotBlank() &&
+                    pkg !in approvedProtectedPackages &&
+                    safetyGuardrail.isProtectedPackage(pkg, cfg.protectedPackages.toSet())
+                ) {
+                    updateStatus(
+                        if (isUz) "Himoyalangan ilova aniqlandi..." else "Protected app detected..."
+                    )
+                    val promptDesc = if (isUz) {
+                        "Himoyalangan moliya/bank ilovasi ($pkg) ochiq. Agent bu ilovada davom etishiga ruxsat berasizmi?"
+                    } else {
+                        "Protected banking/payment app ($pkg) is in foreground. Allow PhoneAgent to continue inside it?"
+                    }
+                    val allowed = safetyGuardrail.requestUserApproval(promptDesc)
+                    if (!allowed) {
+                        recordStep(userGoal, step, "Blocked protected app: $pkg", "protected_app", "BLOCKED")
+                        updateStatus(if (isUz) "Bloklandi" else "Blocked")
+                        return if (isUz) {
+                            "Xavfsizlik sababli himoyalangan ilovada ($pkg) bajarish to'xtatildi."
+                        } else {
+                            "Stopped for safety: protected app ($pkg) was blocked by user."
+                        }
+                    }
+                    approvedProtectedPackages.add(pkg)
+                }
 
                 val currentSignature = "$pkg|$uiJson"
                 if (step > 1 && currentSignature == lastUiSignature) {
@@ -223,12 +290,16 @@ Rules:
                     if (isUz) "$step/$maxSteps • AI o'ylamoqda..." else "Step $step/$maxSteps • Thinking..."
                 )
                 val userPrompt = buildString {
-                    appendLine("Goal: $userGoal")
+                    if (conversationSummary.isNotBlank()) {
+                        appendLine("Previous Conversation Context:")
+                        appendLine(conversationSummary)
+                    }
+                    appendLine("Current Goal: $userGoal")
                     appendLine("Step: $step of $maxSteps")
                     appendLine("Current Foreground App: ${pkg.ifBlank { "unknown" }}")
-                    appendLine("Recent History: ${history.takeLast(5).joinToString(" | ").ifBlank { "none" }}")
+                    appendLine("Recent Action History: ${history.takeLast(5).joinToString(" | ").ifBlank { "none" }}")
                     if (sameUiCount >= 1) {
-                        appendLine("WARNING: Screen did not change after the previous action. Try a different node, scroll, or open_app.")
+                        appendLine("WARNING: Screen did not change after the previous action. Try press_enter, scroll, tap_coordinates, or open_app.")
                     }
                     appendLine("Visible UI Elements: ${uiJson.take(6500)}")
                 }
@@ -324,7 +395,35 @@ Rules:
                 val text = d.stringParam("text") ?: return false
                 s.inputText(id, text)
             }
+            "clear_text" -> {
+                val s = service ?: return false
+                val id = d.intParam("node_id") ?: return false
+                s.clearText(id)
+            }
+            "paste_text" -> {
+                val s = service ?: return false
+                val id = d.intParam("node_id") ?: return false
+                s.pasteText(id, d.stringParam("text"))
+            }
+            "press_enter" -> {
+                val s = service ?: return false
+                s.pressEnter(d.intParam("node_id"))
+            }
             "scroll" -> service?.scroll(d.stringParam("direction") ?: "DOWN") ?: false
+            "swipe" -> {
+                val s = service ?: return false
+                val x1 = d.intParam("x1")?.toFloat() ?: return false
+                val y1 = d.intParam("y1")?.toFloat() ?: return false
+                val x2 = d.intParam("x2")?.toFloat() ?: return false
+                val y2 = d.intParam("y2")?.toFloat() ?: return false
+                val duration = (d.intParam("duration_ms") ?: 320).toLong()
+                s.swipeCoordinates(x1, y1, x2, y2, duration)
+            }
+            "set_clipboard" -> {
+                val s = service ?: return false
+                val text = d.stringParam("text") ?: return false
+                s.setClipboard(text)
+            }
             "global_action" -> service?.executeGlobalAction(d.stringParam("name") ?: "BACK") ?: false
             "open_app" -> systemActions.openApp(d.stringParam("app") ?: d.stringParam("package") ?: "")
             "open_settings" -> systemActions.openSettingsPanel(d.stringParam("panel") ?: "SETTINGS")
@@ -356,22 +455,6 @@ Rules:
     private fun updateStatus(status: String) {
         _statusMessage.value = status
         OverlayHudService.statusFlow.value = status
-    }
-
-    private fun appendMessage(
-        isUser: Boolean,
-        text: String,
-        isError: Boolean = false,
-        stepsExecuted: Int = 0
-    ) {
-        val next = ChatMessage(
-            id = msgIdGen.getAndIncrement(),
-            isUser = isUser,
-            text = text,
-            isError = isError,
-            stepsExecuted = stepsExecuted
-        )
-        _conversation.value = (_conversation.value + next).takeLast(60)
     }
 
     private suspend fun recordStep(goal: String, step: Int, thought: String, action: String, status: String) {

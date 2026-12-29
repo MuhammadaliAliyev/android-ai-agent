@@ -100,6 +100,26 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    fun addProtectedPackage(pkg: String) {
+        val clean = pkg.trim().lowercase()
+        if (clean.isEmpty()) return
+        settingsRepo.update { cfg ->
+            cfg.copy(protectedPackages = (cfg.protectedPackages + clean).distinct())
+        }
+    }
+
+    fun removeProtectedPackage(pkg: String) {
+        settingsRepo.update { cfg ->
+            cfg.copy(protectedPackages = cfg.protectedPackages.filterNot { it == pkg })
+        }
+    }
+
+    fun resetProtectedPackages() {
+        settingsRepo.update { cfg ->
+            cfg.copy(protectedPackages = SafetyGuardrail.DEFAULT_PROTECTED_PACKAGES.sorted())
+        }
+    }
+
     fun testCloudApiConnection() {
         if (_isTestingApi.value) return
         viewModelScope.launch {

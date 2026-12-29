@@ -2,11 +2,16 @@ package com.phoneagent.app.control
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,7 +29,9 @@ class AgentAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event?.packageName?.toString()?.let { pkg ->
-            if (pkg.isNotBlank()) {
+            if (pkg.isNotBlank() && pkg != packageName) {
+                _currentPackage.value = pkg
+            } else if (pkg == packageName && rootInActiveWindow?.packageName?.toString() == packageName) {
                 _currentPackage.value = pkg
             }
         }
@@ -40,12 +47,47 @@ class AgentAccessibilityService : AccessibilityService() {
         _isConnected.value = false
     }
 
-    fun observeScreenJson(): String {
-        val root = rootInActiveWindow
-        root?.packageName?.toString()?.takeIf { it.isNotBlank() }?.let { _currentPackage.value = it }
-        val (json, map) = parser.parse(root)
+    fun observeScreenJson(redactSensitiveData: Boolean = true): String {
+        val candidateRoots = collectObservableWindowRoots()
+        val roots = if (candidateRoots.isNotEmpty()) {
+            candidateRoots
+        } else {
+            listOfNotNull(rootInActiveWindow)
+        }
+
+        val activePkg = roots.firstOrNull()?.packageName?.toString()
+            ?: rootInActiveWindow?.packageName?.toString()
+        if (!activePkg.isNullOrBlank()) {
+            _currentPackage.value = activePkg
+        }
+
+        val (json, map) = parser.parseRoots(roots, redactSensitiveData)
         lastNodeMap = map
         return json
+    }
+
+    private fun collectObservableWindowRoots(): List<AccessibilityNodeInfo> {
+        val allWindows = runCatching { windows }.getOrNull().orEmpty()
+        if (allWindows.isEmpty()) return emptyList()
+
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        // Prefer application windows and non-PhoneAgent overlays/dialogs so modals are visible
+        for (win in allWindows) {
+            val type = win.type
+            if (type != AccessibilityWindowInfo.TYPE_APPLICATION &&
+                type != AccessibilityWindowInfo.TYPE_SYSTEM
+            ) {
+                continue
+            }
+            val root = runCatching { win.root }.getOrNull() ?: continue
+            val rootPkg = root.packageName?.toString().orEmpty()
+            // Ignore our own overlay window if another app is active
+            if (rootPkg == packageName && !win.isActive) continue
+            // Skip SystemUI status/navigation bars unless it's an active notification shade/dialog
+            if (rootPkg == "com.android.systemui" && !win.isActive) continue
+            roots.add(root)
+        }
+        return roots
     }
 
     fun tapNode(nodeId: Int): Boolean {
@@ -78,7 +120,53 @@ class AgentAccessibilityService : AccessibilityService() {
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
+        if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            return true
+        }
+        // Fallback for WebView / custom editors that reject ACTION_SET_TEXT: copy + ACTION_PASTE
+        return if (setClipboard(text)) {
+            node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        } else {
+            false
+        }
+    }
+
+    fun clearText(nodeId: Int): Boolean {
+        val node = lastNodeMap[nodeId] ?: return false
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+        }
         return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    fun pasteText(nodeId: Int, text: String? = null): Boolean {
+        val node = lastNodeMap[nodeId] ?: return false
+        if (!text.isNullOrEmpty()) {
+            setClipboard(text)
+        }
+        node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        return node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+    }
+
+    fun setClipboard(text: String): Boolean = runCatching {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("PhoneAgent", text))
+        true
+    }.getOrDefault(false)
+
+    fun pressEnter(nodeId: Int? = null): Boolean {
+        val target = nodeId?.let { lastNodeMap[it] }
+            ?: runCatching { rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+            ?: return false
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
+                return true
+            }
+        }
+        return target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     fun tapCoordinates(x: Float, y: Float): Boolean {
@@ -95,20 +183,34 @@ class AgentAccessibilityService : AccessibilityService() {
         return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 
+    fun swipeCoordinates(
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        durationMs: Long = 320L
+    ): Boolean {
+        if (x1 < 0f || y1 < 0f || x2 < 0f || y2 < 0f) return false
+        val path = Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        val safeDuration = durationMs.coerceIn(100L, 2000L)
+        val stroke = GestureDescription.StrokeDescription(path, 0, safeDuration)
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
     fun scroll(direction: String): Boolean {
         val metrics = resources.displayMetrics
         val cx = metrics.widthPixels / 2f
         val cy = metrics.heightPixels / 2f
-        val path = Path()
-        when (direction.uppercase()) {
-            "DOWN" -> { path.moveTo(cx, cy * 1.45f); path.lineTo(cx, cy * 0.45f) }
-            "UP" -> { path.moveTo(cx, cy * 0.45f); path.lineTo(cx, cy * 1.45f) }
-            "LEFT" -> { path.moveTo(cx * 1.6f, cy); path.lineTo(cx * 0.4f, cy) }
-            "RIGHT" -> { path.moveTo(cx * 0.4f, cy); path.lineTo(cx * 1.6f, cy) }
-            else -> return false
+        return when (direction.uppercase()) {
+            "DOWN" -> swipeCoordinates(cx, cy * 1.45f, cx, cy * 0.45f, 320L)
+            "UP" -> swipeCoordinates(cx, cy * 0.45f, cx, cy * 1.45f, 320L)
+            "LEFT" -> swipeCoordinates(cx * 1.6f, cy, cx * 0.4f, cy, 320L)
+            "RIGHT" -> swipeCoordinates(cx * 0.4f, cy, cx * 1.6f, cy, 320L)
+            else -> false
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0, 320)
-        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 
     fun executeGlobalAction(actionName: String): Boolean {

@@ -1,0 +1,641 @@
+package com.phoneagent.app.ui.screens
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import com.phoneagent.app.data.CloudProviderType
+import com.phoneagent.app.overlay.OverlayHudService
+import com.phoneagent.app.ui.MainViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(vm: MainViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settings by vm.settings.collectAsState()
+    val isUz = settings.language == "uz"
+
+    val isTestingApi by vm.isTestingApi.collectAsState()
+    val apiTestStatus by vm.apiTestStatus.collectAsState()
+    val isLocalLoaded by vm.isLocalModelLoaded.collectAsState()
+    val localTokPerSec by vm.localTokensPerSec.collectAsState()
+
+    var showApiKey by remember { mutableStateOf(false) }
+    var isImportingModel by remember { mutableStateOf(false) }
+    var modelImportFeedback by remember { mutableStateOf<String?>(null) }
+    var newProtectedPkg by remember { mutableStateOf("") }
+
+    val (usedRamMb, totalRamMb) = remember(isLocalLoaded) { vm.getMemorySummaryMb() }
+
+    val modelFilePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                isImportingModel = true
+                modelImportFeedback = null
+                val importedPath = importModelUriToLocalStorage(context, uri)
+                isImportingModel = false
+                if (importedPath != null) {
+                    vm.updateSettings { it.copy(localModelPath = importedPath) }
+                    modelImportFeedback = if (isUz) "✓ Model ulandi: $importedPath"
+                    else "✓ Model ready: $importedPath"
+                } else {
+                    modelImportFeedback = if (isUz) "✕ Faylni o'qib bo'lmadi"
+                    else "✕ Could not import selected file"
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text(
+            text = if (isUz) "Sozlamalar va AI Boshqaruvi" else "Settings & AI Controls",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold
+        )
+
+        // SECTION 1: AGENT EXECUTION CONTROLS
+        ElevatedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (isUz) "Agent Boshqaruvi (Max Steps va Tezlik)" else "Agent Execution (Max Steps & Timing)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (isUz) "Maksimal qadamlar (Max Steps):" else "Max Steps per task:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalIconButton(
+                        onClick = { vm.updateSettings { it.copy(maxSteps = (it.maxSteps - 1).coerceAtLeast(3)) } },
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("max_steps_minus")
+                    ) {
+                        Icon(Icons.Default.Remove, contentDescription = "Decrease", modifier = Modifier.size(16.dp))
+                    }
+                    Text(
+                        text = "${settings.maxSteps}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .testTag("max_steps_value")
+                    )
+                    FilledTonalIconButton(
+                        onClick = { vm.updateSettings { it.copy(maxSteps = (it.maxSteps + 1).coerceAtMost(50)) } },
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("max_steps_plus")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Increase", modifier = Modifier.size(16.dp))
+                    }
+                }
+
+                Slider(
+                    value = settings.maxSteps.toFloat(),
+                    onValueChange = { v ->
+                        vm.updateSettings { it.copy(maxSteps = v.roundToInt()) }
+                    },
+                    valueRange = 3f..50f,
+                    modifier = Modifier.testTag("max_steps_slider")
+                )
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(8, 15, 25, 40, 50).forEach { preset ->
+                        FilterChip(
+                            selected = settings.maxSteps == preset,
+                            onClick = { vm.updateSettings { it.copy(maxSteps = preset) } },
+                            label = { Text("$preset") }
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                Text(
+                    text = if (isUz) "Qadamlar orasidagi kutish: ${settings.stepDelayMs} ms"
+                    else "Delay between steps: ${settings.stepDelayMs} ms",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Slider(
+                    value = settings.stepDelayMs.toFloat(),
+                    onValueChange = { v ->
+                        val rounded = ((v / 100f).roundToInt() * 100).coerceIn(300, 3000)
+                        vm.updateSettings { it.copy(stepDelayMs = rounded) }
+                    },
+                    valueRange = 300f..3000f
+                )
+
+                Text(
+                    text = if (isUz) "Qotib qolishni aniqlash: ${settings.loopThreshold} ta bir xil ekran"
+                    else "Stuck loop threshold: ${settings.loopThreshold} identical screens",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Slider(
+                    value = settings.loopThreshold.toFloat(),
+                    onValueChange = { v ->
+                        vm.updateSettings { it.copy(loopThreshold = v.roundToInt()) }
+                    },
+                    valueRange = 2f..6f,
+                    steps = 3
+                )
+            }
+        }
+
+        // SECTION 2: v2.1 PRIVACY & SECURITY SHIELD
+        ElevatedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Shield, contentDescription = null, tint = Color(0xFF16A34A))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isUz) "Maxfiylik va Xavfsizlik (v2.1)" else "Privacy & Security Guard (v2.1)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                SettingSwitchRow(
+                    title = if (isUz) "Parol, Karta va OTP kodlarni niqoblash" else "Redact Passwords, Cards & OTP Codes",
+                    subtitle = if (isUz) "Cloud AI ga yuborishdan oldin parol, karta raqami va SMS kodlarni avtomatik yashiradi"
+                    else "Automatically masks password fields, card numbers, and OTP codes before sending to Cloud API",
+                    checked = settings.redactSensitiveData,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(redactSensitiveData = checked) }
+                    },
+                    switchTag = "redact_sensitive_switch"
+                )
+
+                SettingSwitchRow(
+                    title = if (isUz) "Xavfsizlik tasdig'i (Safety Guardrail)" else "Sensitive Action Confirmation",
+                    subtitle = if (isUz) "To'lov, o'chirish va yakuniy xabar yuborishdan oldin tasdiq so'rash"
+                    else "Ask Confirm / Cancel before payments, deletions, or sending final messages",
+                    checked = settings.safetyConfirmEnabled,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(safetyConfirmEnabled = checked) }
+                    }
+                )
+
+                SettingSwitchRow(
+                    title = if (isUz) "Bank va to'lov ilovalarini himoyalash" else "Protect Banking & Payment Apps",
+                    subtitle = if (isUz) "Payme, Click, Uzum Bank kabi ilovalar ochiq bo'lsa agent ruxsatsiz ishlamaydi"
+                    else "Pause and require explicit approval whenever a banking/payment app is in foreground",
+                    checked = settings.protectBankingApps,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(protectBankingApps = checked) }
+                    },
+                    switchTag = "protect_banking_switch"
+                )
+
+                if (settings.protectBankingApps) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = newProtectedPkg,
+                            onValueChange = { newProtectedPkg = it },
+                            label = { Text(if (isUz) "Ilova paket nomi (masalan: uz.dida.payme)" else "Package name to protect") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                if (newProtectedPkg.isNotBlank()) {
+                                    vm.addProtectedPackage(newProtectedPkg)
+                                    newProtectedPkg = ""
+                                }
+                            }
+                        ) {
+                            Text(if (isUz) "Qo'shish" else "Add")
+                        }
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        settings.protectedPackages.forEach { pkg ->
+                            InputChip(
+                                selected = false,
+                                onClick = {},
+                                label = { Text(pkg, style = MaterialTheme.typography.labelSmall) },
+                                trailingIcon = {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Remove $pkg",
+                                        modifier = Modifier
+                                            .size(15.dp)
+                                            .clickable { vm.removeProtectedPackage(pkg) }
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    TextButton(onClick = { vm.resetProtectedPackages() }) {
+                        Text(if (isUz) "Standart bank ilovalarini tiklash" else "Reset default banking apps")
+                    }
+                }
+            }
+        }
+
+        // SECTION 3: BACKGROUND FLOATING BUBBLE & VOICE SETTINGS
+        ElevatedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (isUz) "Fonda ishlash, Til va Ovoz" else "Background Bubble, Language & Voice",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.language == "uz",
+                        onClick = { vm.updateSettings { it.copy(language = "uz") } },
+                        label = { Text("O'zbekcha (UZ)") }
+                    )
+                    FilterChip(
+                        selected = settings.language == "en",
+                        onClick = { vm.updateSettings { it.copy(language = "en") } },
+                        label = { Text("English (EN)") }
+                    )
+                }
+
+                SettingSwitchRow(
+                    title = if (isUz) "Yumaloq suzuvchi yordamchi (Gemini uslubida)" else "Floating Round Bubble in Background",
+                    subtitle = if (isUz) "Ilovadan chiqqaningizda ekranning burchagida yumaloq tugma qoladi"
+                    else "Automatically show a round corner bubble when leaving the app",
+                    checked = settings.floatingBubbleEnabled,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(floatingBubbleEnabled = checked) }
+                        if (!checked) {
+                            OverlayHudService.sendAction(context, OverlayHudService.ACTION_DISMISS_OVERLAY)
+                        }
+                    }
+                )
+
+                if (Settings.canDrawOverlays(context)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(onClick = {
+                            OverlayHudService.sendAction(context, OverlayHudService.ACTION_PIN_BUBBLE)
+                        }) {
+                            Text(if (isUz) "Tugmani hozir ko'rsatish" else "Show Bubble Now")
+                        }
+                        OutlinedButton(onClick = {
+                            OverlayHudService.sendAction(context, OverlayHudService.ACTION_DISMISS_OVERLAY)
+                        }) {
+                            Text(if (isUz) "Yashirish" else "Hide Bubble")
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                SettingSwitchRow(
+                    title = if (isUz) "Ovozli buyruqni darhol bajarish" else "Auto-Run Voice Commands",
+                    subtitle = if (isUz) "Mikrofonga gapirib bo'lishingiz bilan buyruq avtomatik boshlanadi"
+                    else "Immediately execute spoken commands without extra tap",
+                    checked = settings.autoSendVoice,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(autoSendVoice = checked) }
+                    }
+                )
+
+                SettingSwitchRow(
+                    title = if (isUz) "Natijani ovoz chiqarib o'qish (TTS)" else "Speak Final Result (TTS)",
+                    subtitle = if (isUz) "Vazifa yakunlanganda ovozli xabar berish"
+                    else "Read out assistant responses aloud when completed",
+                    checked = settings.voiceOutputEnabled,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(voiceOutputEnabled = checked) }
+                    }
+                )
+            }
+        }
+
+        // SECTION 4: CLOUD AI API SETTINGS
+        ElevatedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (isUz) "Cloud AI Model va API" else "Cloud AI Model & API",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CloudProviderType.entries.forEach { provider ->
+                        val label = when (provider) {
+                            CloudProviderType.GEMINI -> "Google Gemini"
+                            CloudProviderType.OPENAI_COMPATIBLE -> "OpenAI / OpenRouter"
+                        }
+                        FilterChip(
+                            selected = settings.cloudProvider == provider,
+                            onClick = {
+                                vm.clearApiTestStatus()
+                                vm.updateSettings { cfg ->
+                                    val defaultModel = if (provider == CloudProviderType.GEMINI &&
+                                        !cfg.cloudModelName.startsWith("gemini")
+                                    ) "gemini-2.5-flash" else cfg.cloudModelName
+                                    cfg.copy(cloudProvider = provider, cloudModelName = defaultModel)
+                                }
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = settings.apiKey,
+                    onValueChange = { newKey ->
+                        vm.clearApiTestStatus()
+                        vm.updateSettings { it.copy(apiKey = newKey.trim()) }
+                    },
+                    label = { Text("API Key") },
+                    visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showApiKey = !showApiKey }) {
+                            Icon(
+                                if (showApiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "Toggle API key visibility"
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("api_key_input")
+                )
+
+                if (settings.cloudProvider == CloudProviderType.OPENAI_COMPATIBLE) {
+                    OutlinedTextField(
+                        value = settings.baseUrl,
+                        onValueChange = { url ->
+                            vm.updateSettings { it.copy(baseUrl = url.trim()) }
+                        },
+                        label = { Text("Base URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val endpointPresets = listOf(
+                            "OpenRouter" to "https://openrouter.ai/api/v1",
+                            "Groq" to "https://api.groq.com/openai/v1",
+                            "OpenAI" to "https://api.openai.com/v1",
+                            "DeepSeek" to "https://api.deepseek.com/v1"
+                        )
+                        endpointPresets.forEach { (name, url) ->
+                            AssistChip(
+                                onClick = { vm.updateSettings { it.copy(baseUrl = url) } },
+                                label = { Text(name) }
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = settings.cloudModelName,
+                    onValueChange = { model ->
+                        vm.updateSettings { it.copy(cloudModelName = model.trim()) }
+                    },
+                    label = { Text(if (isUz) "Model nomi" else "Cloud Model Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                val modelPresets = if (settings.cloudProvider == CloudProviderType.GEMINI) {
+                    listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash")
+                } else {
+                    listOf(
+                        "google/gemini-2.5-flash",
+                        "openai/gpt-4o-mini",
+                        "llama-3.3-70b-versatile",
+                        "deepseek-chat"
+                    )
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    modelPresets.forEach { preset ->
+                        FilterChip(
+                            selected = settings.cloudModelName == preset,
+                            onClick = { vm.updateSettings { it.copy(cloudModelName = preset) } },
+                            label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                val tempFormatted = String.format(Locale.US, "%.2f", settings.temperature)
+                Text(
+                    text = "AI Temperature: $tempFormatted",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Slider(
+                    value = settings.temperature,
+                    onValueChange = { v ->
+                        val rounded = (v * 20f).roundToInt() / 20f
+                        vm.updateSettings { it.copy(temperature = rounded) }
+                    },
+                    valueRange = 0.0f..1.0f
+                )
+
+                Button(
+                    onClick = { vm.testCloudApiConnection() },
+                    enabled = !isTestingApi,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isTestingApi) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (isUz) "API ulanishni tekshirish" else "Test API Connection")
+                }
+
+                apiTestStatus?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (msg.startsWith("✓")) Color(0xFF16A34A) else MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        }
+
+        // SECTION 5: LOCAL SLM
+        ElevatedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (isUz) "Local SLM (Telefondagi oflayn model)" else "Local SLM (On-Device MediaPipe)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                if (totalRamMb > 0) {
+                    Text(
+                        text = buildString {
+                            append("RAM: $usedRamMb / $totalRamMb MB")
+                            if (localTokPerSec > 0f) {
+                                append(" • ")
+                                append(String.format(Locale.US, "%.1f tok/s", localTokPerSec))
+                            }
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                OutlinedTextField(
+                    value = settings.localModelPath,
+                    onValueChange = { path ->
+                        vm.updateSettings { it.copy(localModelPath = path.trim()) }
+                    },
+                    label = { Text(if (isUz) "Model fayl manzili (.task / .bin)" else "Local Model Path (.task / .bin)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        onClick = { modelFilePicker.launch(arrayOf("*/*")) },
+                        enabled = !isImportingModel
+                    ) {
+                        Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (isImportingModel) (if (isUz) "Yuklanmoqda..." else "Importing...")
+                            else (if (isUz) "Fayl tanlash" else "Pick Model File")
+                        )
+                    }
+
+                    if (isLocalLoaded) {
+                        OutlinedButton(onClick = { vm.unloadLocalModel() }) {
+                            Text(if (isUz) "RAM bo'shatish" else "Unload RAM")
+                        }
+                    }
+                }
+
+                modelImportFeedback?.let { fb ->
+                    Text(fb, style = MaterialTheme.typography.bodySmall)
+                }
+
+                Text(
+                    text = "Max Context Tokens: ${settings.localMaxTokens}",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Slider(
+                    value = settings.localMaxTokens.toFloat(),
+                    onValueChange = { v ->
+                        val rounded = ((v / 128f).roundToInt() * 128).coerceIn(256, 2048)
+                        vm.updateSettings { it.copy(localMaxTokens = rounded) }
+                    },
+                    valueRange = 256f..2048f
+                )
+            }
+        }
+
+        Text(
+            text = "PhoneAgent AI v2.1.0",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
+    }
+}
+
+private suspend fun importModelUriToLocalStorage(context: Context, uri: Uri): String? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            var fileName = "local_slm_model.task"
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) {
+                    fileName = cursor.getString(idx) ?: fileName
+                }
+            }
+            val modelsDir = File(context.filesDir, "models").apply { mkdirs() }
+            val destFile = File(modelsDir, fileName)
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                destFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return@withContext null
+            destFile.absolutePath
+        }.getOrNull()
+    }
