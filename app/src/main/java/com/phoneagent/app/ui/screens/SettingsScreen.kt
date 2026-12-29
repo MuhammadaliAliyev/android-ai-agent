@@ -631,65 +631,17 @@ fun SettingsScreen(vm: MainViewModel) {
                 }
 
                 if (showLocalSlmSection) {
-                    if (totalRamMb > 0) {
-                        Text(
-                            text = buildString {
-                                append("RAM: $usedRamMb / $totalRamMb MB")
-                                if (localTokPerSec > 0f) {
-                                    append(" • ")
-                                    append(String.format(Locale.US, "%.1f tok/s", localTokPerSec))
-                                }
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = settings.localModelPath,
-                        onValueChange = { path ->
-                            vm.updateSettings { it.copy(localModelPath = path.trim()) }
-                        },
-                        label = { Text(if (isUz) "Model fayl manzili (.task / .bin)" else "Local Model Path (.task / .bin)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(
-                            onClick = { modelFilePicker.launch(arrayOf("*/*")) },
-                            enabled = !isImportingModel
-                        ) {
-                            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                if (isImportingModel) (if (isUz) "Yuklanmoqda..." else "Importing...")
-                                else (if (isUz) "Fayl tanlash" else "Pick Model File")
-                            )
-                        }
-
-                        if (isLocalLoaded) {
-                            OutlinedButton(onClick = { vm.unloadLocalModel() }) {
-                                Text(if (isUz) "RAM bo'shatish" else "Unload RAM")
-                            }
-                        }
-                    }
-
-                    modelImportFeedback?.let { fb ->
-                        Text(fb, style = MaterialTheme.typography.bodySmall)
-                    }
-
-                    Text(
-                        text = "Max Context Tokens: ${settings.localMaxTokens}",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Slider(
-                        value = settings.localMaxTokens.toFloat(),
-                        onValueChange = { v ->
-                            val rounded = ((v / 128f).roundToInt() * 128).coerceIn(256, 2048)
-                            vm.updateSettings { it.copy(localMaxTokens = rounded) }
-                        },
-                        valueRange = 256f..2048f
+                    LocalSlmSection(
+                        vm = vm,
+                        settings = settings,
+                        isUz = isUz,
+                        isLocalLoaded = isLocalLoaded,
+                        localTokPerSec = localTokPerSec,
+                        usedRamMb = usedRamMb,
+                        totalRamMb = totalRamMb,
+                        isImportingModel = isImportingModel,
+                        modelImportFeedback = modelImportFeedback,
+                        onPickLocalFile = { modelFilePicker.launch(arrayOf("*/*")) }
                     )
                 }
             }

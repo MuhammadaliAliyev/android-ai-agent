@@ -3,11 +3,17 @@ package com.phoneagent.app.llm
 import android.app.ActivityManager
 import android.content.Context
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
+import com.phoneagent.app.data.LocalDelegate
 import com.phoneagent.app.data.SettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
@@ -19,16 +25,32 @@ class LocalSlmProvider @Inject constructor(
     private val settingsRepo: SettingsRepository
 ) : LlmProvider {
 
-    override val name: String = "Local SLM (MediaPipe)"
+    override val name: String = "Local SLM (MediaPipe 0.10.35)"
+    private val timerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var idleUnloadJob: Job? = null
+
     private var llmInference: LlmInference? = null
     private var loadedPath: String? = null
     private var loadedMaxTokens: Int = -1
+    private var loadedDelegate: LocalDelegate? = null
 
     private val _isModelLoaded = MutableStateFlow(false)
     val isModelLoaded: StateFlow<Boolean> = _isModelLoaded
 
+    private val _loadedModelName = MutableStateFlow<String?>(null)
+    val loadedModelName: StateFlow<String?> = _loadedModelName
+
+    private val _activeBackend = MutableStateFlow("NONE")
+    val activeBackend: StateFlow<String> = _activeBackend
+
     private val _lastTokensPerSec = MutableStateFlow(0f)
     val lastTokensPerSec: StateFlow<Float> = _lastTokensPerSec
+
+    private val _autoUnloadedAtMs = MutableStateFlow(0L)
+    val autoUnloadedAtMs: StateFlow<Long> = _autoUnloadedAtMs
+
+    /** Test hook to verify idle auto-unload without waiting full minutes. */
+    internal var idleTimeoutOverrideMs: Long? = null
 
     override suspend fun generateNextAction(
         systemPrompt: String,
@@ -41,10 +63,11 @@ class LocalSlmProvider @Inject constructor(
                 val isUz = cfg.language == "uz"
                 val modelPath = cfg.localModelPath
                 require(modelPath.isNotBlank() && File(modelPath).exists()) {
-                    if (isUz) "Lokal model fayli topilmadi. Sozlamalardan .task yoki .bin faylni tanlang."
-                    else "Local model file not found. Select a .task or .bin model in Settings."
+                    if (isUz) "Lokal model fayli topilmadi. Sozlamalardan .task yoki .bin faylni tanlang yoki yuklab oling."
+                    else "Local model file not found. Select or download a .task or .bin model in Settings."
                 }
-                ensureLoaded(modelPath, cfg.localMaxTokens)
+                cancelIdleTimer()
+                ensureLoaded(modelPath, cfg.localMaxTokens, cfg.localDelegate)
                 val fullPrompt = "$systemPrompt\n\n$userPrompt\nJSON:"
                 val t0 = System.nanoTime()
                 val output = llmInference?.generateResponse(fullPrompt)
@@ -53,28 +76,106 @@ class LocalSlmProvider @Inject constructor(
                 val approxTokens = (output.length / 4.0).coerceAtLeast(1.0)
                 _lastTokensPerSec.value = (approxTokens / elapsedSec).toFloat()
                 output
+            }.also {
+                if (_isModelLoaded.value) {
+                    scheduleIdleUnload(settingsRepo.settings.value.localIdleUnloadMinutes)
+                }
             }
         }
 
-    private fun ensureLoaded(path: String, maxTokens: Int) {
-        if (llmInference != null && loadedPath == path && loadedMaxTokens == maxTokens) return
-        unload()
-        val options = LlmInference.LlmInferenceOptions.builder()
-            .setModelPath(path)
-            .setMaxTokens(maxTokens)
-            .build()
-        llmInference = LlmInference.createFromOptions(context, options)
+    @Synchronized
+    private fun ensureLoaded(path: String, maxTokens: Int, delegate: LocalDelegate) {
+        if (llmInference != null &&
+            loadedPath == path &&
+            loadedMaxTokens == maxTokens &&
+            loadedDelegate == delegate
+        ) {
+            return
+        }
+        unloadInternal(isAutoUnload = false)
+
+        val resolved = createInferenceWithFallback(path, maxTokens, delegate)
+        llmInference = resolved.first
+        _activeBackend.value = resolved.second
         loadedPath = path
         loadedMaxTokens = maxTokens
+        loadedDelegate = delegate
+        _loadedModelName.value = File(path).name
+        _isModelLoaded.value = true
+    }
+
+    private fun createInferenceWithFallback(
+        path: String,
+        maxTokens: Int,
+        delegate: LocalDelegate
+    ): Pair<LlmInference, String> {
+        val preferred = when (delegate) {
+            LocalDelegate.CPU -> LlmInference.Backend.CPU
+            LocalDelegate.GPU -> LlmInference.Backend.GPU
+            LocalDelegate.AUTO -> LlmInference.Backend.DEFAULT
+        }
+        return try {
+            val opts = LlmInference.LlmInferenceOptions.builder()
+                .setModelPath(path)
+                .setMaxTokens(maxTokens)
+                .setPreferredBackend(preferred)
+                .build()
+            val engine = LlmInference.createFromOptions(context, opts)
+            engine to preferred.name
+        } catch (gpuError: Throwable) {
+            if (preferred == LlmInference.Backend.CPU) throw gpuError
+            val fallbackOpts = LlmInference.LlmInferenceOptions.builder()
+                .setModelPath(path)
+                .setMaxTokens(maxTokens)
+                .setPreferredBackend(LlmInference.Backend.CPU)
+                .build()
+            val cpuEngine = LlmInference.createFromOptions(context, fallbackOpts)
+            cpuEngine to "CPU (fallback)"
+        }
+    }
+
+    internal fun scheduleIdleUnload(idleMinutes: Int) {
+        cancelIdleTimer()
+        val timeoutMs = idleTimeoutOverrideMs ?: if (idleMinutes > 0) idleMinutes * 60_000L else return
+        if (timeoutMs <= 0L) return
+        idleUnloadJob = timerScope.launch {
+            delay(timeoutMs)
+            unloadInternal(isAutoUnload = true)
+        }
+    }
+
+    internal fun cancelIdleTimer() {
+        idleUnloadJob?.cancel()
+        idleUnloadJob = null
+    }
+
+    internal fun isIdleTimerActive(): Boolean = idleUnloadJob?.isActive == true
+
+    /** Used by unit tests to attach a mock loaded state and verify timer-triggered unload. */
+    internal fun markLoadedForTest(modelName: String, backend: String = "CPU") {
+        _loadedModelName.value = modelName
+        _activeBackend.value = backend
         _isModelLoaded.value = true
     }
 
     fun unload() {
+        unloadInternal(isAutoUnload = false)
+    }
+
+    @Synchronized
+    private fun unloadInternal(isAutoUnload: Boolean) {
+        cancelIdleTimer()
         runCatching { llmInference?.close() }
         llmInference = null
         loadedPath = null
         loadedMaxTokens = -1
+        loadedDelegate = null
+        _loadedModelName.value = null
+        _activeBackend.value = "NONE"
         _isModelLoaded.value = false
+        if (isAutoUnload) {
+            _autoUnloadedAtMs.value = System.currentTimeMillis()
+        }
     }
 
     fun getMemorySummaryMb(): Pair<Long, Long> {

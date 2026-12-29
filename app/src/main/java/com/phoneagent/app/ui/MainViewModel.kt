@@ -16,7 +16,10 @@ import com.phoneagent.app.data.ThemeMode
 import com.phoneagent.app.data.VisionMode
 import com.phoneagent.app.data.WorkflowCodec
 import com.phoneagent.app.llm.CloudApiProvider
+import com.phoneagent.app.llm.DownloadedLocalModel
+import com.phoneagent.app.llm.LocalModelDownloadManager
 import com.phoneagent.app.llm.LocalSlmProvider
+import com.phoneagent.app.llm.ModelDownloadState
 import com.phoneagent.app.safety.PendingConfirmation
 import com.phoneagent.app.safety.SafetyGuardrail
 import com.phoneagent.app.voice.VoiceManager
@@ -39,7 +42,8 @@ class MainViewModel @Inject constructor(
     val voiceManager: VoiceManager,
     private val safetyGuardrail: SafetyGuardrail,
     private val cloudApiProvider: CloudApiProvider,
-    private val localSlmProvider: LocalSlmProvider
+    private val localSlmProvider: LocalSlmProvider,
+    private val localModelDownloadManager: LocalModelDownloadManager
 ) : ViewModel() {
 
     val settings: StateFlow<AgentSettings> = settingsRepo.settings
@@ -56,7 +60,11 @@ class MainViewModel @Inject constructor(
     val pendingConfirmation: StateFlow<PendingConfirmation?> = safetyGuardrail.pendingConfirmation
 
     val isLocalModelLoaded: StateFlow<Boolean> = localSlmProvider.isModelLoaded
+    val loadedLocalModelName: StateFlow<String?> = localSlmProvider.loadedModelName
+    val localActiveBackend: StateFlow<String> = localSlmProvider.activeBackend
     val localTokensPerSec: StateFlow<Float> = localSlmProvider.lastTokensPerSec
+    val modelDownloadState: StateFlow<ModelDownloadState> = localModelDownloadManager.downloadState
+    val downloadedLocalModels: StateFlow<List<DownloadedLocalModel>> = localModelDownloadManager.downloadedModels
 
     val logs = actionLogDao.observeRecentLogs()
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
@@ -282,5 +290,28 @@ class MainViewModel @Inject constructor(
 
     fun dismissWorkflowDraft() {
         orchestrator.clearWorkflowDraft()
+    }
+
+    fun downloadLocalModel(modelId: String, url: String, fileName: String? = null) {
+        localModelDownloadManager.startDownload(modelId, url, fileName)
+    }
+
+    fun cancelModelDownload() {
+        localModelDownloadManager.cancelDownload()
+    }
+
+    fun clearModelDownloadStatus() {
+        localModelDownloadManager.clearDownloadStatus()
+    }
+
+    fun deleteDownloadedModel(absolutePath: String) {
+        val removed = localModelDownloadManager.deleteModel(absolutePath)
+        if (removed && settings.value.localModelPath == absolutePath) {
+            settingsRepo.update { it.copy(localModelPath = "") }
+        }
+    }
+
+    fun refreshDownloadedModels() {
+        localModelDownloadManager.refreshDownloadedModels()
     }
 }

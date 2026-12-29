@@ -18,6 +18,7 @@ enum class CloudProviderType { GEMINI, OPENAI_COMPATIBLE }
 enum class SttEngine { ANDROID_NATIVE, CLOUD_AI_AUDIO }
 enum class VisionMode { OFF, AUTO_FALLBACK, ALWAYS }
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
+enum class LocalDelegate { AUTO, CPU, GPU }
 
 data class AgentSettings(
     val aiMode: AiMode = AiMode.CLOUD_API,
@@ -30,6 +31,8 @@ data class AgentSettings(
     val baseUrl: String = "https://openrouter.ai/api/v1",
     val cloudModelName: String = "gemini-2.5-flash",
     val localModelPath: String = "",
+    val localDelegate: LocalDelegate = LocalDelegate.AUTO,
+    val localIdleUnloadMinutes: Int = 3,
     val language: String = "uz",
     val maxSteps: Int = 15,
     val stepDelayMs: Int = 900,
@@ -52,6 +55,7 @@ data class AgentSettings(
         loopThreshold = loopThreshold.coerceIn(2, 6),
         temperature = temperature.coerceIn(0.0f, 1.0f),
         localMaxTokens = localMaxTokens.coerceIn(256, 2048),
+        localIdleUnloadMinutes = localIdleUnloadMinutes.coerceIn(0, 30),
         sttModelName = sttModelName.trim().ifBlank { "whisper-large-v3-turbo" },
         protectedPackages = protectedPackages
             .map { it.trim().lowercase() }
@@ -117,6 +121,12 @@ class SettingsRepository(
             baseUrl = prefs.getString("base_url", "https://openrouter.ai/api/v1") ?: "https://openrouter.ai/api/v1",
             cloudModelName = prefs.getString("cloud_model", "gemini-2.5-flash") ?: "gemini-2.5-flash",
             localModelPath = prefs.getString("local_model_path", "") ?: "",
+            localDelegate = runCatching {
+                LocalDelegate.valueOf(
+                    prefs.getString("local_delegate", LocalDelegate.AUTO.name) ?: LocalDelegate.AUTO.name
+                )
+            }.getOrDefault(LocalDelegate.AUTO),
+            localIdleUnloadMinutes = prefs.getInt("local_idle_unload_minutes", 3),
             language = prefs.getString("language", "uz") ?: "uz",
             maxSteps = prefs.getInt("max_steps", 15),
             stepDelayMs = prefs.getInt("step_delay_ms", 900),
@@ -147,6 +157,8 @@ class SettingsRepository(
             .putString("base_url", updated.baseUrl)
             .putString("cloud_model", updated.cloudModelName)
             .putString("local_model_path", updated.localModelPath)
+            .putString("local_delegate", updated.localDelegate.name)
+            .putInt("local_idle_unload_minutes", updated.localIdleUnloadMinutes)
             .putString("language", updated.language)
             .putInt("max_steps", updated.maxSteps)
             .putInt("step_delay_ms", updated.stepDelayMs)

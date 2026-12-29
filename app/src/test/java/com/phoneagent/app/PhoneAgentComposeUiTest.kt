@@ -61,8 +61,14 @@ class PhoneAgentComposeUiTest {
         val cloudProvider = mockk<CloudApiProvider>(relaxed = true)
         val localProvider = mockk<LocalSlmProvider>(relaxed = true) {
             io.mockk.every { isModelLoaded } returns MutableStateFlow(false)
+            io.mockk.every { loadedModelName } returns MutableStateFlow(null)
+            io.mockk.every { activeBackend } returns MutableStateFlow("NONE")
             io.mockk.every { lastTokensPerSec } returns MutableStateFlow(0f)
             io.mockk.every { getMemorySummaryMb() } returns (2048L to 8192L)
+        }
+        val downloadManager = mockk<com.phoneagent.app.llm.LocalModelDownloadManager>(relaxed = true) {
+            io.mockk.every { downloadState } returns MutableStateFlow(com.phoneagent.app.llm.ModelDownloadState.Idle)
+            io.mockk.every { downloadedModels } returns MutableStateFlow(emptyList())
         }
         val router = HybridLlmRouter(localProvider, cloudProvider, settingsRepo)
         val workflowDao = mockk<com.phoneagent.app.data.SavedWorkflowDao>(relaxed = true) {
@@ -88,7 +94,8 @@ class PhoneAgentComposeUiTest {
             voiceManager = voiceManager,
             safetyGuardrail = guardrail,
             cloudApiProvider = cloudProvider,
-            localSlmProvider = localProvider
+            localSlmProvider = localProvider,
+            localModelDownloadManager = downloadManager
         )
     }
 

@@ -15,9 +15,22 @@ android {
         applicationId = "com.phoneagent.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "3.0.0-alpha1"
+        versionCode = 7
+        versionName = "3.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        val includeAllAbis = providers.gradleProperty("includeAllAbis").orNull?.toBoolean() == true
+        if (!includeAllAbis) {
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 
     buildTypes {
@@ -76,7 +89,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // Local SLM (MediaPipe LLM Inference / LiteRT-LM)
-    implementation("com.google.mediapipe:tasks-genai:0.10.14")
+    implementation("com.google.mediapipe:tasks-genai:0.10.35")
 
     // Hilt DI
     implementation("com.google.dagger:hilt-android:2.52")

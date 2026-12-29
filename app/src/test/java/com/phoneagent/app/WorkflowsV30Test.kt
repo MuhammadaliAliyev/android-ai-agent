@@ -366,7 +366,13 @@ class WorkflowsV30Test {
         val voiceManager = VoiceManager(ctx, settingsRepo, mockk<CloudSttProvider>(relaxed = true))
         val localProvider = mockk<LocalSlmProvider>(relaxed = true) {
             every { isModelLoaded } returns MutableStateFlow(false)
+            every { loadedModelName } returns MutableStateFlow(null)
+            every { activeBackend } returns MutableStateFlow("NONE")
             every { lastTokensPerSec } returns MutableStateFlow(0f)
+        }
+        val downloadManager = mockk<com.phoneagent.app.llm.LocalModelDownloadManager>(relaxed = true) {
+            every { downloadState } returns MutableStateFlow(com.phoneagent.app.llm.ModelDownloadState.Idle)
+            every { downloadedModels } returns MutableStateFlow(emptyList())
         }
         val vm = MainViewModel(
             orchestrator = orchestrator,
@@ -377,7 +383,8 @@ class WorkflowsV30Test {
             voiceManager = voiceManager,
             safetyGuardrail = SafetyGuardrail(),
             cloudApiProvider = mockk<CloudApiProvider>(relaxed = true),
-            localSlmProvider = localProvider
+            localSlmProvider = localProvider,
+            localModelDownloadManager = downloadManager
         )
 
         composeRule.setContent {
