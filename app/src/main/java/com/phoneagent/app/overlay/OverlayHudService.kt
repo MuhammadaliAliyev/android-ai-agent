@@ -36,6 +36,8 @@ import com.phoneagent.app.MainActivity
 import com.phoneagent.app.R
 import com.phoneagent.app.agent.AgentOrchestrator
 import com.phoneagent.app.control.AgentAccessibilityService
+import com.phoneagent.app.data.SavedWorkflowDao
+import com.phoneagent.app.data.SavedWorkflowEntity
 import com.phoneagent.app.data.SettingsRepository
 import com.phoneagent.app.safety.SafetyGuardrail
 import com.phoneagent.app.voice.VoiceManager
@@ -70,8 +72,10 @@ class OverlayHudService : Service() {
     @Inject lateinit var voiceManager: VoiceManager
     @Inject lateinit var safetyGuardrail: SafetyGuardrail
     @Inject lateinit var settingsRepo: SettingsRepository
+    @Inject lateinit var savedWorkflowDao: SavedWorkflowDao
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var cachedWorkflows: List<SavedWorkflowEntity> = emptyList()
     private lateinit var windowManager: WindowManager
     private var rootContainer: FrameLayout? = null
     private var windowParams: WindowManager.LayoutParams? = null
@@ -538,8 +542,36 @@ class OverlayHudService : Service() {
         quickChipsContainer.removeAllViews()
         val cfg = settingsRepo.settings.value
         val isUz = cfg.language == "uz"
+
+        // Top 3 enabled saved macros / workflows (1-tap launch right from floating bubble)
+        cachedWorkflows.filter { it.isEnabled }.take(3).forEach { wf ->
+            val macroChip = TextView(this).apply {
+                text = "⚡ ${wf.name.take(18)}"
+                setTextColor(Color.parseColor("#FFFFFF"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#4338CA"))
+                    cornerRadius = dp(14).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginEnd = dp(6)
+                }
+                setOnClickListener {
+                    setTextInputMode(false)
+                    setExpandedState(false)
+                    snapToNearestEdge()
+                    orchestrator.startWorkflow(wf)
+                }
+            }
+            quickChipsContainer.addView(macroChip)
+        }
+
         val items = if (cfg.quickCommands.isNotEmpty()) {
-            cfg.quickCommands.take(4)
+            cfg.quickCommands.take(3)
         } else if (isUz) {
             listOf("Chiroqni yoq", "Wi-Fi sozlamalari", "Telegramni och")
         } else {
@@ -687,6 +719,13 @@ class OverlayHudService : Service() {
     private fun observeAgentAndVoiceState() {
         scope.launch {
             settingsRepo.settings.collect {
+                rebuildQuickChips()
+            }
+        }
+
+        scope.launch {
+            savedWorkflowDao.observeAll().collect { workflows ->
+                cachedWorkflows = workflows
                 rebuildQuickChips()
             }
         }

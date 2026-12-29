@@ -15,8 +15,8 @@ android {
         applicationId = "com.phoneagent.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "3.5.0"
+        versionCode = 9
+        versionName = "3.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         val includeAllAbis = providers.gradleProperty("includeAllAbis").orNull?.toBoolean() == true
@@ -33,6 +33,23 @@ android {
         }
     }
 
+    signingConfigs {
+        val ksPath = providers.environmentVariable("PHONEAGENT_KEYSTORE_PATH").orNull
+        val ksPassword = providers.environmentVariable("PHONEAGENT_KEYSTORE_PASSWORD").orNull
+        val ksAlias = providers.environmentVariable("PHONEAGENT_KEY_ALIAS").orNull
+        val ksKeyPassword = providers.environmentVariable("PHONEAGENT_KEY_PASSWORD").orNull
+        if (!ksPath.isNullOrBlank() && !ksPassword.isNullOrBlank() &&
+            !ksAlias.isNullOrBlank() && !ksKeyPassword.isNullOrBlank() && file(ksPath).exists()
+        ) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = ksPassword
+                keyAlias = ksAlias
+                keyPassword = ksKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -41,6 +58,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
         }
     }
 

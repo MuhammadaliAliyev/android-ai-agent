@@ -1,31 +1,28 @@
-# PhoneAgent AI v3.5
+# PhoneAgent AI v3.6
 
-Autonomous Multimodal Android AI Assistant (`com.phoneagent.app`) with **System-Level Integration (Default Assistant, Notification Reader/Reply, Quick Settings Tile, Home Widget)**, **Saved Workflows/Macros & Schedules**, **Local SLM 2.0 (MediaPipe 0.10.35 + Download Manager)**, **Vision Set-of-Mark Screen Understanding**, **Gemini Live Continuous Voice Mode**, **Cloud AI Audio STT 2.0**, and **Privacy & Banking Shield**.
+Autonomous Multimodal Android AI Assistant (`com.phoneagent.app`) — **to‘g‘ridan-to‘g‘ri telefonga o‘rnatish uchun tayyor 12 MB Release APK** (R8 minified, `arm64-v8a`), **Overlay 1-Tap Makroslar**, **JSON Eksport/Import**, **Default Assistant / Notification Reader / Quick Settings Tile / Home Widget**, **Local SLM 2.0**, **Vision Set-of-Mark**, va **Gemini Live Voice**.
 
-## Yangi imkoniyatlar (v3.5)
+## Yangi imkoniyatlar (v3.6)
 
-1. **🔔 Bildirishnomalarni o‘qish va javob berish (`AgentNotificationListenerService`):**
-   - Ilovani ochmasdan oxirgi Telegram/SMS xabarlarni o‘qish (`read_notifications`) va `RemoteInput` orqali to‘g‘ridan-to‘g‘ri javob yozish (`reply_notification`, foydalanuvchi tasdig‘i bilan).
-   - **Maxfiylik:** OTP, parol va karta raqamlari avtomatik `[OTP_REDACTED]` / `[CARD_REDACTED]` ga almashtiriladi.
-2. **⚡ Quick Settings Tile & Home Screen Widget:**
-   - Yuqori pardadan (`AgentTileService`) 1 bosishda yumaloq suzuvchi tugmani yoqish/o‘chirish.
-   - Bosh ekranda ixcham vidjet (`PhoneAgentWidgetProvider`) — ilova va ovozli yordamchiga tezkor kirish.
-3. **🎙 Default Digital Assistant (`VoiceInteractionService`):**
-   - Quvvat tugmasini bosib turganda yoki burchakdan surilganda PhoneAgent AI ochilishi.
+1. **📦 Telefonga tayyor ~12 MB imzolangan Release APK:**
+   - `signingConfigs` endi maxsus keystore berilmagan bo‘lsa avtomatik debug kaliti bilan imzolaydi — `app/build/outputs/apk/release/app-release.apk` (~12 MB) hech qanday Play Store sozlamasisiz to‘g‘ridan-to‘g‘ri telefonda o‘rnatiladi va mavjud ma’lumotlarni saqlagan holda yangilanadi.
+2. **⚡ Suzuvchi tugmada 1-bosishda Makroslar (`OverlayHudService`):**
+   - Saqlangan faol ssenariylarning eng yuqori 3 tasi suzuvchi karta ichida binafsha `⚡ <nomi>` chip’lari bo‘lib chiqadi.
+3. **💾 Ssenariylarni JSON eksport / import (`WorkflowCodec`):**
+   - **Makros** bo‘limidan barcha makroslar va jadvallarni `.json` faylga zaxiralash yoki boshqa telefondan dublikatsiz import qilish.
 
-## Avvalgi asosiy yangilanishlar (v3.0)
+## Avvalgi bosqichlar (v2.1 → v3.5)
 
-- **Saqlangan Ssenariylar (Makroslar) va `WorkManager` jadvali:** Room v3 (`SavedWorkflowEntity`), 0-LLM makro qayta ijro (avtomatik LLM fallback bilan), kunlik/interval jadval, **Makros** bo‘limi.
-- **Local SLM 2.0:** `tasks-genai:0.10.35`, `Auto`/`CPU`/`GPU` delegate tanlovi, 3 daqiqalik **Idle Auto-Unload** taymeri, model katalogi va HTTP Range resume Download Manager.
-- **APK hajmi optimizatsiyasi:** `arm64-v8a` + `useLegacyPackaging = true` (debug APK ~30 MB, R8 release APK ~12 MB; hamma ABI uchun `-PincludeAllAbis=true`).
+- **v3.5:** `AgentNotificationListenerService` (OTP/karta niqoblash + `RemoteInput` javob), `AgentTileService`, `PhoneAgentWidgetProvider`, `PhoneAgentVoiceInteractionService`.
+- **v3.0:** Room v3 Saved Workflows/Macros + `WorkManager` jadvali, Local SLM 2.0 (`tasks-genai:0.10.35`, `Auto`/`CPU`/`GPU`, 3 daqiqa Idle Auto-Unload, model katalogi va HTTP Range Download Manager).
+- **v2.5 / v2.2 / v2.1:** Set-of-Mark Vision, parol skrinshot qoraytirish, Gemini Live ovoz, Cloud AI Audio STT, PII Redactor va bank ilovalari himoyasi.
 
 ## Yig'ish va Testlash (Build & Test)
 
 ```bash
 ./gradlew testDebugUnitTest
 ./gradlew lintDebug
-./gradlew assembleDebug
-./gradlew assembleRelease
+./gradlew assembleRelease   # ~12 MB, to'g'ridan-to'g'ri o'rnatish uchun tayyor APK
 ```
 
-Tayyor APK manzili: `app/build/outputs/apk/debug/app-debug.apk`
+Tayyor o‘rnatiladigan APK: `app/build/outputs/apk/release/app-release.apk`

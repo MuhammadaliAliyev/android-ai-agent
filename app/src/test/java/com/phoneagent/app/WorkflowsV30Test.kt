@@ -393,6 +393,8 @@ class WorkflowsV30Test {
             }
         }
 
+        composeRule.onNodeWithTag("import_workflows_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_workflows_button").assertIsDisplayed()
         composeRule.onNodeWithTag("add_workflow_button").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("workflow_name_input").performTextInput("Evening Alarm")
         composeRule.onNodeWithTag("workflow_goal_input").performTextInput("Set alarm for 07:00")
@@ -401,5 +403,41 @@ class WorkflowsV30Test {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Evening Alarm").assertIsDisplayed()
+    }
+
+    @Test
+    fun workflowCodecExportsAndImportsBackupBundleSafely() {
+        val original = listOf(
+            SavedWorkflowEntity(
+                id = 9L,
+                name = "Morning Brief",
+                goal = "Read latest Telegram notification",
+                stepsJson = WorkflowCodec.encodeSteps(
+                    listOf(
+                        AgentStepDecision(
+                            thought = "Read notifications",
+                            action = "read_notifications",
+                            params = buildJsonObject { put("app", "Telegram") }
+                        )
+                    )
+                ),
+                scheduleType = SavedWorkflowEntity.SCHEDULE_DAILY,
+                scheduleHour = 8,
+                scheduleMinute = 30,
+                runCount = 12
+            )
+        )
+        val json = WorkflowCodec.exportBackup(original)
+        val imported = WorkflowCodec.importBackup(json).getOrThrow()
+        assertEquals(1, imported.size)
+        assertEquals("Morning Brief", imported.first().name)
+        assertEquals(0L, imported.first().id)
+        assertEquals(0, imported.first().runCount)
+        assertEquals(8, imported.first().scheduleHour)
+        assertEquals(30, imported.first().scheduleMinute)
+        assertEquals(1, WorkflowCodec.decodeSteps(imported.first().stepsJson).size)
+
+        assertTrue(WorkflowCodec.importBackup("not-json").isFailure)
+        assertTrue(WorkflowCodec.importBackup("   ").isFailure)
     }
 }

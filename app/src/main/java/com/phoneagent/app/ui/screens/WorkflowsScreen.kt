@@ -1,5 +1,7 @@
 package com.phoneagent.app.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +26,8 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
@@ -51,6 +55,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +86,7 @@ fun WorkflowsScreen(
     vm: MainViewModel,
     onRunWorkflow: (SavedWorkflowEntity) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val settings by vm.settings.collectAsState()
     val isUz = settings.language == "uz"
     val workflows by vm.workflows.collectAsState()
@@ -89,7 +95,47 @@ fun WorkflowsScreen(
 
     var dialogState by remember { mutableStateOf<WorkflowDialogState?>(null) }
     var deleteCandidate by remember { mutableStateOf<SavedWorkflowEntity?>(null) }
+    var backupFeedback by remember { mutableStateOf<String?>(null) }
     val dateFmt = remember { SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val payload = vm.exportWorkflowsJson()
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(payload.toByteArray(Charsets.UTF_8))
+            } ?: error("Cannot open output stream")
+        }.onSuccess {
+            backupFeedback = if (isUz) "✓ ${workflows.size} ta ssenariy eksport qilindi"
+            else "✓ Exported ${workflows.size} workflows"
+        }.onFailure { err ->
+            backupFeedback = "✕ ${err.message}"
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                ?: error("Cannot read file")
+        }.onSuccess { raw ->
+            vm.importWorkflowsJson(raw) { res ->
+                backupFeedback = res.fold(
+                    onSuccess = { count ->
+                        if (isUz) "✓ $count ta yangi ssenariy import qilindi"
+                        else "✓ Imported $count new workflows"
+                    },
+                    onFailure = { err -> "✕ ${err.message}" }
+                )
+            }
+        }.onFailure { err ->
+            backupFeedback = "✕ ${err.message}"
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -114,6 +160,25 @@ fun WorkflowsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            IconButton(
+                onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                modifier = Modifier.testTag("import_workflows_button")
+            ) {
+                Icon(
+                    Icons.Default.FileDownload,
+                    contentDescription = if (isUz) "JSON import" else "Import JSON"
+                )
+            }
+            IconButton(
+                onClick = { exportLauncher.launch("phoneagent_workflows.json") },
+                enabled = workflows.isNotEmpty(),
+                modifier = Modifier.testTag("export_workflows_button")
+            ) {
+                Icon(
+                    Icons.Default.FileUpload,
+                    contentDescription = if (isUz) "JSON eksport" else "Export JSON"
+                )
+            }
             FilledTonalIconButton(
                 onClick = { dialogState = WorkflowDialogState() },
                 modifier = Modifier.testTag("add_workflow_button")
@@ -123,6 +188,15 @@ fun WorkflowsScreen(
                     contentDescription = if (isUz) "Yangi ssenariy" else "New workflow"
                 )
             }
+        }
+
+        backupFeedback?.let { fb ->
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = fb,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (fb.startsWith("✓")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            )
         }
 
         Spacer(Modifier.height(12.dp))

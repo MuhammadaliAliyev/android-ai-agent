@@ -292,6 +292,29 @@ class MainViewModel @Inject constructor(
         orchestrator.clearWorkflowDraft()
     }
 
+    fun exportWorkflowsJson(): String = WorkflowCodec.exportBackup(workflows.value)
+
+    fun importWorkflowsJson(rawJson: String, onComplete: (Result<Int>) -> Unit) {
+        viewModelScope.launch {
+            val parsed = WorkflowCodec.importBackup(rawJson)
+            if (parsed.isFailure) {
+                onComplete(Result.failure(parsed.exceptionOrNull() ?: IllegalArgumentException("Invalid JSON")))
+                return@launch
+            }
+            val existingKeys = workflows.value.map { "${it.name.lowercase()}|${it.goal.lowercase()}" }.toMutableSet()
+            var added = 0
+            for (entity in parsed.getOrThrow()) {
+                val key = "${entity.name.lowercase()}|${entity.goal.lowercase()}"
+                if (existingKeys.add(key)) {
+                    val newId = savedWorkflowDao.insert(entity)
+                    workflowScheduler.syncSchedule(entity.copy(id = newId))
+                    added++
+                }
+            }
+            onComplete(Result.success(added))
+        }
+    }
+
     fun downloadLocalModel(modelId: String, url: String, fileName: String? = null) {
         localModelDownloadManager.startDownload(modelId, url, fileName)
     }
