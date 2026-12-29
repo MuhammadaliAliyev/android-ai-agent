@@ -1077,7 +1077,7 @@ fun SettingsScreen(vm: MainViewModel) {
         }
 
         Text(
-            text = "PhoneAgent AI v3.8.0",
+            text = "PhoneAgent AI v3.9.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)

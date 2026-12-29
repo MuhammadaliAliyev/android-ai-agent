@@ -23,7 +23,11 @@ object AppModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): PhoneAgentDatabase =
         Room.databaseBuilder(context, PhoneAgentDatabase::class.java, "phone_agent.db")
-            .addMigrations(PhoneAgentDatabase.MIGRATION_1_2, PhoneAgentDatabase.MIGRATION_2_3)
+            .addMigrations(
+                PhoneAgentDatabase.MIGRATION_1_2,
+                PhoneAgentDatabase.MIGRATION_2_3,
+                PhoneAgentDatabase.MIGRATION_3_4
+            )
             .build()
 
     @Provides

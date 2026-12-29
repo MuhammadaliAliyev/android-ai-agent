@@ -156,6 +156,9 @@ fun ChatHomeScreen(
     val trace by vm.trace.collectAsState()
     val conversation by vm.conversation.collectAsState()
     val streamingReply by vm.streamingReply.collectAsState()
+    val chatThreads by vm.chatThreads.collectAsState()
+    val activeThreadId by vm.activeThreadId.collectAsState()
+    val userMemories by vm.userMemories.collectAsState()
     val pendingConfirmation by vm.pendingConfirmation.collectAsState()
 
     val isListening by vm.voiceManager.isListening.collectAsState()
@@ -175,6 +178,7 @@ fun ChatHomeScreen(
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var showQuickPromptsSheet by remember { mutableStateOf(false) }
     var showQuickTuningSheet by remember { mutableStateOf(false) }
+    var showThreadsMemorySheet by remember { mutableStateOf(false) }
     var copiedMsgId by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(copiedMsgId) {
@@ -362,6 +366,33 @@ fun ChatHomeScreen(
         }
     }
 
+    // Multi-Chat Threads, Encrypted Personal Memory & Screen Q&A Sheet (v3.9)
+    if (showThreadsMemorySheet) {
+        ModalBottomSheet(onDismissRequest = { showThreadsMemorySheet = false }) {
+            ThreadsAndMemorySheetContent(
+                isUz = isUz,
+                threads = chatThreads,
+                activeThreadId = activeThreadId,
+                memories = userMemories,
+                onSelectThread = { id ->
+                    vm.selectChatThread(id)
+                    showThreadsMemorySheet = false
+                },
+                onCreateThread = {
+                    vm.createChatThread()
+                    showThreadsMemorySheet = false
+                },
+                onDeleteThread = { id -> vm.deleteChatThread(id) },
+                onAddMemory = { fact, cat -> vm.addUserMemory(fact, cat) },
+                onDeleteMemory = { id -> vm.deleteUserMemory(id) },
+                onRunScreenQa = {
+                    showThreadsMemorySheet = false
+                    vm.startScreenQa()
+                }
+            )
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -386,7 +417,8 @@ fun ChatHomeScreen(
                                 listOf(Color(0xFF4F46E5), Color(0xFF7C3AED), Color(0xFF06B6D4))
                             }
                         )
-                    ),
+                    )
+                    .clickable { showThreadsMemorySheet = true },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -397,7 +429,13 @@ fun ChatHomeScreen(
                 )
             }
             Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            val activeThreadTitle = chatThreads.firstOrNull { it.id == activeThreadId }?.title
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { showThreadsMemorySheet = true }
+                    .testTag("threads_memory_button")
+            ) {
                 Text(
                     text = "PhoneAgent AI",
                     style = MaterialTheme.typography.titleLarge,
@@ -406,7 +444,8 @@ fun ChatHomeScreen(
                 val subtitle = when {
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
-                    else -> if (isUz) "v3.8 • Streaming, Multi-API & TTS" else "v3.8 • Streaming, Multi-API & TTS"
+                    !activeThreadTitle.isNullOrBlank() && chatThreads.size > 1 -> "💬 $activeThreadTitle"
+                    else -> if (isUz) "v3.9 • Suhbatlar, Xotira & Q&A" else "v3.9 • Threads, Memory & Q&A"
                 }
                 Text(
                     text = subtitle,

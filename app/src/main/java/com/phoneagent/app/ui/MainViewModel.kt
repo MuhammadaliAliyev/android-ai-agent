@@ -50,6 +50,9 @@ class MainViewModel @Inject constructor(
 
     val settings: StateFlow<AgentSettings> = settingsRepo.settings
     val usageStats: StateFlow<ApiUsageStats> = settingsRepo.usageStats
+    val chatThreads: StateFlow<List<com.phoneagent.app.data.ChatThread>> = settingsRepo.chatThreads
+    val activeThreadId: StateFlow<Long> = settingsRepo.activeThreadId
+    val userMemories: StateFlow<List<com.phoneagent.app.data.UserMemoryFact>> = settingsRepo.userMemories
     val isRunning: StateFlow<Boolean> = orchestrator.isRunning
     val isLiveMode: StateFlow<Boolean> = orchestrator.isLiveMode
     val isVisionActive: StateFlow<Boolean> = orchestrator.isVisionActive
@@ -95,6 +98,20 @@ class MainViewModel @Inject constructor(
         if (goal.isBlank() || isRunning.value) return
         orchestrator.startTask(goal)
     }
+
+    fun startScreenQa(question: String = "") {
+        if (isRunning.value) return
+        orchestrator.startScreenQa(question)
+    }
+
+    fun createChatThread(title: String = "") = settingsRepo.createThread(title)
+    fun selectChatThread(threadId: Long) = settingsRepo.selectThread(threadId)
+    fun renameChatThread(threadId: Long, newTitle: String) = settingsRepo.renameThread(threadId, newTitle)
+    fun deleteChatThread(threadId: Long) = settingsRepo.deleteThread(threadId)
+
+    fun addUserMemory(fact: String, category: String = "general") = settingsRepo.addUserMemory(fact, category)
+    fun deleteUserMemory(id: Long) = settingsRepo.deleteUserMemory(id)
+    fun clearUserMemories() = settingsRepo.clearUserMemories()
 
     fun toggleLiveMode() {
         orchestrator.toggleLiveMode()

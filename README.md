@@ -1,24 +1,22 @@
-# PhoneAgent AI v3.8
+# PhoneAgent AI v3.9
 
-Autonomous Multimodal Android AI Assistant (`com.phoneagent.app`) — **Jonli API Model Picker**, **SSE Streaming Chat**, **Multi-API Auto-Fallback**, **API Token & Usage Statistikasi**, **Cloud AI TTS API**, **aqlli avtomatik yashiriluvchi suzuvchi tugma**, **~12 MB Release APK**, **Overlay 1-Tap Makroslar**, **Default Assistant / Notification Reader / Tile / Widget**, **Local SLM 2.0**, **Vision Set-of-Mark**, va **Gemini Live Voice**.
+Autonomous Multimodal Android AI Assistant (`com.phoneagent.app`) — **Ko‘p Suhbatli Chatlar (Threads)**, **AES-256 Shaxsiy Xotira**, **"👁 Ekranga qara" (Read-Only Screen Q&A)**, **Jonli API Model Picker**, **SSE Streaming Chat**, **Multi-API Auto-Fallback**, **Cloud AI TTS API**, **~12 MB Release APK**, **Overlay 1-Tap Makroslar**, **Default Assistant / Notification Reader / Tile / Widget**, **Local SLM 2.0**, **Vision Set-of-Mark**, va **Gemini Live Voice**.
 
-## Yangi imkoniyatlar (v3.8)
+## Yangi imkoniyatlar (v3.9)
 
-1. **⚡ Jonli Streaming Chat (SSE):**
-   - Oddiy suhbat va savol-javoblarda javob Gemini (`:streamGenerateContent?alt=sse`) yoki OpenAI-mos (`stream: true`) orqali so‘zma-so‘z darhol ekranga chiqadi.
-2. **🛡️ Zaxira API Profili (Multi-API Auto-Fallback):**
-   - Asosiy API 429/limit, kvota yoki 5xx/tarmoq xatosi bersa, avtomatik ravishda ikkinchi zaxira provayder/modelga (masalan, Groq / OpenRouter / Gemini) o‘tib vazifani uzmasdan davom ettiradi.
-3. **🔎 API’dan Modellarni Jonli Yuklash (Dynamic Model Picker):**
-   - Sozlamalarda 1 tugma bilan ulangan API’dagi mavjud Chat, TTS va STT modellarni jonli yuklab tanlash.
-4. **📊 API Foydalanish Statistikasi (Usage Tracker):**
-   - Jami so‘rovlar, kirish/chiqish tokenlari, Vision chaqiruvlari, Cloud TTS va zaxira qutqaruvlar hisoblagichi.
+1. **💬 Ko‘p Suhbatli Chat Sessiyalari (Multi-Chat Threads — Room v4 `MIGRATION_3_4`):**
+   - Alohida suhbatlar ochish, avtomatik nomlash, almashish va o‘chirish (mavjud barcha chat xabarlari `threadId = 1` da to‘liq saqlanib qoladi).
+2. **🧠 Shaxsiy Xotira (AES-256 Encrypted Long-Term Memory):**
+   - Muhim shaxsiy faktlar (`general`, `contacts`, `preferences`, `work`) shifrlangan holda saqlanadi va barcha chat hamda agent vazifalarida kontekst sifatida avtomatik beriladi.
+3. **👁 "Ekranga qara" (Read-Only Screen Q&A):**
+   - Istalgan ilovada suzuvchi tugmadagi **👁 Ekranga qara** chipi yoki chat sarlavhasidagi menyu orqali ekrandagi matnni tarjima qilish, tushuntirish yoki xulosa olish — ekranga umuman tegmasdan.
 
-## Avvalgi bosqichlar (v2.1 → v3.7)
+## Avvalgi bosqichlar (v2.1 → v3.8)
 
+- **v3.8:** Jonli API Model Picker, SSE Streaming Chat, Multi-API Auto-Fallback (429/5xx), API Token/Usage statistikasi.
 - **v3.7:** API orqali Cloud AI TTS model/ovoz tanlash (`CloudTtsProvider`), vazifa tugagach suzuvchi tugmani avtomatik yashirish (`START_NOT_STICKY`).
 - **v3.6:** Imzolangan ~12 MB Release APK (`arm64-v8a`), suzuvchi kartada 1-bosishda makros chiplari, `WorkflowCodec` JSON eksport/import.
-- **v3.5:** `AgentNotificationListenerService`, `AgentTileService`, `PhoneAgentWidgetProvider`, `PhoneAgentVoiceInteractionService`.
-- **v3.0:** Room v3 Saved Workflows/Macros + `WorkManager`, Local SLM 2.0 (`tasks-genai:0.10.35`, Download Manager, 3 daqiqa Idle Auto-Unload).
+- **v3.5 / v3.0:** NotificationListener, Quick Settings Tile, Widget, Default Assistant, Room v3 Workflows + WorkManager, Local SLM 2.0.
 
 ## Yig'ish va Testlash (Build & Test)
 

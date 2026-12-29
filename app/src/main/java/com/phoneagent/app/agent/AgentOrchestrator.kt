@@ -104,9 +104,14 @@ class AgentOrchestrator @Inject constructor(
     private val _streamingReply = MutableStateFlow("")
     val streamingReply: StateFlow<String> = _streamingReply
 
-    val conversation: StateFlow<List<ChatMessage>> = chatMessageDao.observeAll()
-        .map { entities ->
-            entities.takeLast(80).map { entity ->
+    val conversation: StateFlow<List<ChatMessage>> = kotlinx.coroutines.flow.combine(
+        chatMessageDao.observeAll(),
+        settingsRepo.activeThreadId
+    ) { entities, threadId ->
+        entities
+            .filter { it.threadId == threadId }
+            .takeLast(80)
+            .map { entity ->
                 ChatMessage(
                     id = entity.id,
                     isUser = entity.isUser,
@@ -116,11 +121,21 @@ class AgentOrchestrator @Inject constructor(
                     timestamp = entity.timestamp
                 )
             }
-        }
-        .stateIn(orchestratorScope, SharingStarted.Eagerly, emptyList())
+    }.stateIn(orchestratorScope, SharingStarted.Eagerly, emptyList())
 
     @Volatile
     private var stopRequested = false
+
+    internal fun buildMemoryContextBlock(): String {
+        val memories = settingsRepo.userMemories.value.take(15)
+        if (memories.isEmpty()) return ""
+        return buildString {
+            append("\nPersonal User Memory (facts the user asked you to remember):\n")
+            memories.forEach { m ->
+                append("- [${m.category}] ${m.fact}\n")
+            }
+        }
+    }
 
     private fun buildSystemPrompt(
         langCode: String,
@@ -133,6 +148,7 @@ class AgentOrchestrator @Inject constructor(
         } else {
             "Phone screen control (Accessibility Service) is currently OFF. You can STILL chat naturally and answer any question, or execute direct system actions (open_app, open_settings, flashlight, volume, set_alarm, dial, open_sms)."
         }
+        val memoryNote = buildMemoryContextBlock()
 
         val visionNote = if (hasVisionImage) {
             """
@@ -147,7 +163,7 @@ VISION (SET-OF-MARK) SCREENSHOT ATTACHED:
         return """
 You are PhoneAgent AI, a friendly, smart conversational assistant AND autonomous Android controller.
 $modeNote
-$visionNote
+$visionNote$memoryNote
 Always reply naturally in $replyLang.
 
 Return a valid JSON object matching this schema:
@@ -277,8 +293,10 @@ Safety Rule:
         onStarted?.invoke()
 
         activeJob = orchestratorScope.launch {
-            val priorContext = chatMessageDao.getRecent(limit = 6)
-            chatMessageDao.insert(ChatMessageEntity(isUser = true, text = cleanGoal))
+            val threadId = settingsRepo.activeThreadId.value
+            val priorContext = chatMessageDao.getRecent(limit = 12).filter { it.threadId == threadId }.takeLast(6)
+            chatMessageDao.insert(ChatMessageEntity(isUser = true, text = cleanGoal, threadId = threadId))
+            settingsRepo.touchThread(threadId, firstUserMessage = cleanGoal)
 
             val cfg = settingsRepo.settings.value
             val runningLabel = if (cfg.language == "uz") "O'ylamoqda..." else "Thinking..."
@@ -293,9 +311,11 @@ Safety Rule:
                     isUser = false,
                     text = result,
                     isError = isErr,
-                    stepsExecuted = _trace.value.count { it.action != "chat" && it.action != "done" }
+                    stepsExecuted = _trace.value.count { it.action != "chat" && it.action != "done" },
+                    threadId = threadId
                 )
             )
+            settingsRepo.touchThread(threadId)
 
             val shouldResumeLive = _isLiveMode.value && !stopRequested
             if (settingsRepo.settings.value.voiceOutputEnabled || shouldResumeLive) {
@@ -315,6 +335,102 @@ Safety Rule:
                 delay(450)
                 listenNextLiveTurn()
             }
+        }
+    }
+
+    /**
+     * Read-only Screen Q&A ("👁 Ekranga qara"): captures the current screen's redacted UI tree
+     * and optional screenshot, then explains, translates, or answers the user's question WITHOUT
+     * tapping or modifying anything on the phone.
+     */
+    fun startScreenQa(question: String = "") {
+        if (_isRunning.value) return
+        activeJob = orchestratorScope.launch {
+            val cfg = settingsRepo.settings.value
+            val isUz = cfg.language == "uz"
+            val threadId = settingsRepo.activeThreadId.value
+            val effectiveQuestion = question.trim().ifBlank {
+                if (isUz) "Ekranda nima borligini qisqacha tushuntirib ber (agar chet tilida bo'lsa tarjima qil)."
+                else "Briefly explain what is on my screen right now (and summarize key info)."
+            }
+            chatMessageDao.insert(
+                ChatMessageEntity(isUser = true, text = "👁 $effectiveQuestion", threadId = threadId)
+            )
+            settingsRepo.touchThread(threadId, firstUserMessage = "👁 $effectiveQuestion")
+
+            val reply = analyzeCurrentScreen(effectiveQuestion)
+            _lastResult.value = reply
+            chatMessageDao.insert(
+                ChatMessageEntity(
+                    isUser = false,
+                    text = reply,
+                    isError = reply.startsWith("AI Error") || reply.startsWith("AI xatosi"),
+                    stepsExecuted = 0,
+                    threadId = threadId
+                )
+            )
+            settingsRepo.touchThread(threadId)
+
+            if (settingsRepo.settings.value.voiceOutputEnabled) {
+                voiceManager.speak(reply, settingsRepo.settings.value.language)
+            }
+        }
+    }
+
+    suspend fun analyzeCurrentScreen(question: String): String {
+        val cfg = settingsRepo.settings.value
+        val isUz = cfg.language == "uz"
+        stopRequested = false
+        _isRunning.value = true
+        _isVisionActive.value = false
+        _streamingReply.value = ""
+        _currentGoal.value = question
+        _currentStep.value = 1
+        _trace.value = emptyList()
+
+        try {
+            val service = AgentAccessibilityService.instance
+            val pkg = if (service != null) AgentAccessibilityService.currentPackage.value else "unknown"
+            updateStatus(if (isUz) "👁 Ekran tahlil qilinmoqda..." else "👁 Analyzing screen...")
+
+            val uiJson = service?.observeScreenJson(redactSensitiveData = cfg.redactSensitiveData)
+                ?: "[]"
+            val visionFrame = if (service != null && cfg.visionMode != VisionMode.OFF) {
+                _isVisionActive.value = true
+                service.captureAnnotatedVisionFrame(redactPasswords = cfg.redactSensitiveData)
+            } else {
+                null
+            }
+
+            val replyLang = if (isUz) "Uzbek (O'zbek tili)" else "English"
+            val memoryNote = buildMemoryContextBlock()
+            val sysPrompt = """
+You are PhoneAgent AI in READ-ONLY Screen Q&A mode.
+Analyze the user's current Android screen (package: $pkg) using the UI elements and attached screenshot (if any).
+Answer the user's question clearly and concisely in $replyLang.
+DO NOT perform any taps or control the phone.
+Return ONLY valid JSON: {"thought":"screen analysis","action":"chat","params":{},"requires_confirmation":false,"is_done":true,"message":"<your helpful answer in $replyLang>"}$memoryNote
+""".trimIndent()
+            val userPrompt = buildString {
+                append("User Question: ").append(question).append("\n")
+                append("Current App Package: ").append(pkg).append("\n")
+                append("Visible UI Elements (redacted):\n").append(uiJson.take(4000))
+            }
+
+            val provider = llmRouter.activeProvider(1, requiresVision = visionFrame != null)
+            val rawRes = provider.generateNextAction(sysPrompt, userPrompt, visionFrame?.base64Jpeg)
+            val raw = rawRes.getOrElse { err ->
+                return if (isUz) "AI xatosi: ${err.message}" else "AI Error: ${err.message}"
+            }
+            val parsed = StrictActionParser.parseOrChatFallback(raw)
+            val answer = parsed.getOrNull()?.message?.trim().orEmpty().ifBlank { raw.trim() }
+            recordStep(question, 1, "Screen Q&A ($pkg)", "chat", "SUCCESS", usedVision = visionFrame != null)
+            updateStatus(if (isUz) "Tayyor" else "Ready")
+            return answer
+        } finally {
+            _isRunning.value = false
+            _isVisionActive.value = false
+            _currentStep.value = 0
         }
     }
 
@@ -378,8 +494,9 @@ Safety Rule:
                 if (initialProvider is com.phoneagent.app.llm.CloudApiProvider) {
                     updateStatus(if (isUz) "Javob yozilmoqda..." else "Streaming reply...")
                     val replyLang = if (isUz) "Uzbek (O'zbek tili)" else "English"
+                    val memoryNote = buildMemoryContextBlock()
                     val chatSys = "You are PhoneAgent AI, a friendly, concise, and helpful assistant. " +
-                        "Reply naturally in $replyLang. Do NOT output JSON — reply in plain natural text."
+                        "Reply naturally in $replyLang. Do NOT output JSON — reply in plain natural text.$memoryNote"
                     val chatPrompt = buildString {
                         if (conversationSummary.isNotBlank()) {
                             append("Previous Conversation:\n")

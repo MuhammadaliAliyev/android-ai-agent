@@ -8,6 +8,7 @@ import com.phoneagent.app.safety.SafetyGuardrail
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
@@ -20,6 +21,21 @@ enum class TtsEngine { ANDROID_NATIVE, CLOUD_AI }
 enum class VisionMode { OFF, AUTO_FALLBACK, ALWAYS }
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class LocalDelegate { AUTO, CPU, GPU }
+
+@Serializable
+data class ChatThread(
+    val id: Long,
+    val title: String,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class UserMemoryFact(
+    val id: Long,
+    val fact: String,
+    val category: String = "general",
+    val createdAt: Long = System.currentTimeMillis()
+)
 
 data class ApiUsageStats(
     val totalRequests: Long = 0L,
@@ -112,6 +128,144 @@ class SettingsRepository(
 
     private val _usageStats = MutableStateFlow(loadUsageStats())
     val usageStats: StateFlow<ApiUsageStats> = _usageStats
+
+    private val _chatThreads = MutableStateFlow(loadChatThreads())
+    val chatThreads: StateFlow<List<ChatThread>> = _chatThreads
+
+    private val _activeThreadId = MutableStateFlow(loadActiveThreadId())
+    val activeThreadId: StateFlow<Long> = _activeThreadId
+
+    private val _userMemories = MutableStateFlow(loadUserMemories())
+    val userMemories: StateFlow<List<UserMemoryFact>> = _userMemories
+
+    private fun loadChatThreads(): List<ChatThread> {
+        val raw = prefs.getString("chat_threads", null)
+        val parsed = if (!raw.isNullOrBlank()) {
+            runCatching { json.decodeFromString<List<ChatThread>>(raw) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        return if (parsed.isEmpty()) {
+            listOf(ChatThread(id = 1L, title = "Asosiy suhbat"))
+        } else {
+            parsed.sortedByDescending { it.updatedAt }
+        }
+    }
+
+    private fun loadActiveThreadId(): Long {
+        val saved = prefs.getLong("active_thread_id", 1L)
+        return if (_chatThreads.value.any { it.id == saved }) saved
+        else _chatThreads.value.first().id
+    }
+
+    private fun saveChatThreads(threads: List<ChatThread>, activeId: Long = _activeThreadId.value) {
+        val nonEmpty = if (threads.isEmpty()) {
+            listOf(ChatThread(id = 1L, title = "Asosiy suhbat"))
+        } else {
+            threads.sortedByDescending { it.updatedAt }
+        }
+        val validActive = if (nonEmpty.any { it.id == activeId }) activeId else nonEmpty.first().id
+        prefs.edit()
+            .putString("chat_threads", json.encodeToString(nonEmpty))
+            .putLong("active_thread_id", validActive)
+            .apply()
+        _chatThreads.value = nonEmpty
+        _activeThreadId.value = validActive
+    }
+
+    fun createThread(title: String = ""): ChatThread {
+        val nextId = (_chatThreads.value.maxOfOrNull { it.id } ?: 0L) + 1L
+        val defaultTitle = if (_settings.value.language == "uz") "Yangi suhbat #$nextId" else "New Chat #$nextId"
+        val thread = ChatThread(
+            id = nextId,
+            title = title.trim().ifBlank { defaultTitle },
+            updatedAt = System.currentTimeMillis()
+        )
+        saveChatThreads(listOf(thread) + _chatThreads.value, activeId = thread.id)
+        return thread
+    }
+
+    fun selectThread(threadId: Long) {
+        if (_chatThreads.value.any { it.id == threadId }) {
+            prefs.edit().putLong("active_thread_id", threadId).apply()
+            _activeThreadId.value = threadId
+        }
+    }
+
+    fun renameThread(threadId: Long, newTitle: String) {
+        val clean = newTitle.trim()
+        if (clean.isEmpty()) return
+        val updated = _chatThreads.value.map {
+            if (it.id == threadId) it.copy(title = clean, updatedAt = System.currentTimeMillis()) else it
+        }
+        saveChatThreads(updated)
+    }
+
+    fun touchThread(threadId: Long, firstUserMessage: String? = null) {
+        val updated = _chatThreads.value.map { t ->
+            if (t.id == threadId) {
+                val isAutoTitle = t.title.startsWith("Yangi suhbat") ||
+                    t.title.startsWith("New Chat") ||
+                    t.title == "Asosiy suhbat"
+                val nextTitle = if (isAutoTitle && !firstUserMessage.isNullOrBlank()) {
+                    firstUserMessage.trim().take(36)
+                } else {
+                    t.title
+                }
+                t.copy(title = nextTitle, updatedAt = System.currentTimeMillis())
+            } else {
+                t
+            }
+        }
+        saveChatThreads(updated)
+    }
+
+    fun deleteThread(threadId: Long) {
+        val remaining = _chatThreads.value.filterNot { it.id == threadId }
+        val nextActive = if (_activeThreadId.value == threadId) {
+            remaining.firstOrNull()?.id ?: 1L
+        } else {
+            _activeThreadId.value
+        }
+        saveChatThreads(remaining, activeId = nextActive)
+    }
+
+    private fun loadUserMemories(): List<UserMemoryFact> {
+        val raw = prefs.getString("user_memories", null)
+        return if (!raw.isNullOrBlank()) {
+            runCatching { json.decodeFromString<List<UserMemoryFact>>(raw) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+    }
+
+    private fun saveUserMemories(list: List<UserMemoryFact>) {
+        prefs.edit().putString("user_memories", json.encodeToString(list)).apply()
+        _userMemories.value = list
+    }
+
+    fun addUserMemory(fact: String, category: String = "general"): UserMemoryFact? {
+        val clean = fact.trim()
+        if (clean.isEmpty()) return null
+        if (_userMemories.value.any { it.fact.equals(clean, ignoreCase = true) }) return null
+        val nextId = (_userMemories.value.maxOfOrNull { it.id } ?: 0L) + 1L
+        val item = UserMemoryFact(
+            id = nextId,
+            fact = clean.take(240),
+            category = category.trim().ifBlank { "general" },
+            createdAt = System.currentTimeMillis()
+        )
+        saveUserMemories((listOf(item) + _userMemories.value).take(50))
+        return item
+    }
+
+    fun deleteUserMemory(id: Long) {
+        saveUserMemories(_userMemories.value.filterNot { it.id == id })
+    }
+
+    fun clearUserMemories() {
+        saveUserMemories(emptyList())
+    }
 
     private fun loadUsageStats(): ApiUsageStats = ApiUsageStats(
         totalRequests = prefs.getLong("usage_total_requests", 0L),

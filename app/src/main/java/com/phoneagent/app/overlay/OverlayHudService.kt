@@ -560,6 +560,31 @@ class OverlayHudService : Service() {
         val cfg = settingsRepo.settings.value
         val isUz = cfg.language == "uz"
 
+        // v3.9: 1-tap Read-Only Screen Q&A chip right from any app
+        val screenQaChip = TextView(this).apply {
+            text = if (isUz) "👁 Ekranga qara" else "👁 Screen Q&A"
+            setTextColor(Color.parseColor("#FFFFFF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0D9488"))
+                cornerRadius = dp(14).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = dp(6)
+            }
+            setOnClickListener {
+                setTextInputMode(false)
+                setExpandedState(false)
+                snapToNearestEdge()
+                orchestrator.startScreenQa()
+            }
+        }
+        quickChipsContainer.addView(screenQaChip)
+
         // Top 3 enabled saved macros / workflows (1-tap launch right from floating bubble)
         cachedWorkflows.filter { it.isEnabled }.take(3).forEach { wf ->
             val macroChip = TextView(this).apply {
