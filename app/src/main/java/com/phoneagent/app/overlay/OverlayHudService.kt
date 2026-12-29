@@ -44,8 +44,10 @@ import com.phoneagent.app.voice.VoiceManager
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -100,6 +102,8 @@ class OverlayHudService : Service() {
     private var isTextInputOpen = false
     private var isAppInForeground = false
     private var isPinnedInApp = false
+    private var hadActiveTaskSinceStart = false
+    private var idleAutoHideJob: Job? = null
     private var edgeSnapAnimator: ValueAnimator? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -122,7 +126,7 @@ class OverlayHudService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!Settings.canDrawOverlays(this)) {
+        if (!Settings.canDrawOverlays(this) || intent == null) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -130,12 +134,13 @@ class OverlayHudService : Service() {
             setupFloatingViews()
         }
 
-        when (intent?.action) {
+        when (intent.action) {
             ACTION_STOP_AGENT -> {
                 orchestrator.stop()
                 safetyGuardrail.resolve(false)
             }
             ACTION_DISMISS_OVERLAY -> {
+                idleAutoHideJob?.cancel()
                 isPinnedInApp = false
                 setTextInputMode(false)
                 stopSelf()
@@ -150,24 +155,36 @@ class OverlayHudService : Service() {
                 isAppInForeground = false
                 setTextInputMode(false)
                 setExpandedState(false)
+                if (!currentShouldBeVisible()) {
+                    idleAutoHideJob?.cancel()
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 updateOverlayVisibility()
             }
             ACTION_PIN_BUBBLE -> {
+                idleAutoHideJob?.cancel()
                 isPinnedInApp = true
                 setTextInputMode(false)
                 setExpandedState(false)
                 updateOverlayVisibility()
             }
             ACTION_SHOW_EXPANDED -> {
+                idleAutoHideJob?.cancel()
                 isPinnedInApp = true
                 setExpandedState(true)
+                updateOverlayVisibility()
+            }
+            ACTION_SHOW_BUBBLE -> {
+                idleAutoHideJob?.cancel()
+                hadActiveTaskSinceStart = true
                 updateOverlayVisibility()
             }
             else -> {
                 updateOverlayVisibility()
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun startAsForeground() {
@@ -852,6 +869,21 @@ class OverlayHudService : Service() {
 
                 stopActionBtn.alpha = if (snap.running || snap.listening || snap.liveMode) 1.0f else 0.65f
                 updateNotificationText(statusBodyText.text.toString())
+
+                val isActiveNow = snap.running ||
+                    snap.liveMode ||
+                    snap.listening ||
+                    snap.transcribing ||
+                    snap.speaking ||
+                    safetyGuardrail.pendingConfirmation.value != null
+                if (isActiveNow) {
+                    hadActiveTaskSinceStart = true
+                    idleAutoHideJob?.cancel()
+                    idleAutoHideJob = null
+                } else if (cfg.bubbleOnlyDuringTasks && !isPinnedInApp && !isExpanded && hadActiveTaskSinceStart) {
+                    scheduleIdleAutoHide()
+                }
+
                 updateOverlayVisibility()
             }
         }
@@ -873,6 +905,7 @@ class OverlayHudService : Service() {
             safetyGuardrail.pendingConfirmation.collect { pending ->
                 if (!::confirmContainer.isInitialized) return@collect
                 if (pending != null) {
+                    idleAutoHideJob?.cancel()
                     val isUz = settingsRepo.settings.value.language == "uz"
                     val prefix = if (isUz) "Tasdiqlaysizmi?" else "Confirm action?"
                     confirmPromptText.text = "$prefix\n${pending.actionDescription}"
@@ -881,9 +914,37 @@ class OverlayHudService : Service() {
                     updateOverlayVisibility()
                 } else {
                     confirmContainer.visibility = View.GONE
+                    updateOverlayVisibility()
                 }
             }
         }
+    }
+
+    private fun scheduleIdleAutoHide() {
+        if (idleAutoHideJob?.isActive == true) return
+        idleAutoHideJob = scope.launch {
+            delay(IDLE_AUTO_HIDE_DELAY_MS)
+            if (!currentShouldBeVisible()) {
+                stopSelf()
+            }
+        }
+    }
+
+    private fun currentShouldBeVisible(): Boolean {
+        val cfg = settingsRepo.settings.value
+        return shouldKeepOverlayVisible(
+            isAppInForeground = isAppInForeground,
+            isPinnedByUser = isPinnedInApp,
+            bubbleOnlyDuringTasks = cfg.bubbleOnlyDuringTasks,
+            floatingBubbleEnabled = cfg.floatingBubbleEnabled,
+            isRunning = orchestrator.isRunning.value,
+            isLiveMode = orchestrator.isLiveMode.value,
+            isListening = voiceManager.isListening.value,
+            isTranscribing = voiceManager.isTranscribing.value,
+            isSpeaking = voiceManager.isSpeaking.value,
+            hasPendingConfirmation = safetyGuardrail.pendingConfirmation.value != null,
+            isExpanded = isExpanded
+        )
     }
 
     private fun setExpandedState(expanded: Boolean) {
@@ -893,6 +954,7 @@ class OverlayHudService : Service() {
         val screenWidth = resources.displayMetrics.widthPixels
 
         if (expanded) {
+            idleAutoHideJob?.cancel()
             collapsedOrb.visibility = View.GONE
             expandedCard.visibility = View.VISIBLE
             val cardWidth = dp(308)
@@ -906,11 +968,7 @@ class OverlayHudService : Service() {
 
     private fun updateOverlayVisibility() {
         val root = rootContainer ?: return
-        val mustBeVisible = !isAppInForeground ||
-            isPinnedInApp ||
-            orchestrator.isRunning.value ||
-            orchestrator.isLiveMode.value ||
-            safetyGuardrail.pendingConfirmation.value != null
+        val mustBeVisible = currentShouldBeVisible()
         root.visibility = if (mustBeVisible) View.VISIBLE else View.GONE
     }
 
@@ -1018,6 +1076,7 @@ class OverlayHudService : Service() {
         AgentAccessibilityService.onBeforeScreenshotCapture = null
         AgentAccessibilityService.onAfterScreenshotCapture = null
         _isRunningService.value = false
+        idleAutoHideJob?.cancel()
         edgeSnapAnimator?.cancel()
         scope.cancel()
         runCatching { rootContainer?.let { windowManager.removeView(it) } }
@@ -1045,6 +1104,7 @@ class OverlayHudService : Service() {
     companion object {
         private const val CHANNEL_ID = "phone_agent_floating_hud"
         private const val NOTIFICATION_ID = 4201
+        private const val IDLE_AUTO_HIDE_DELAY_MS = 2_200L
 
         const val ACTION_SHOW_BUBBLE = "com.phoneagent.app.action.SHOW_BUBBLE"
         const val ACTION_SHOW_EXPANDED = "com.phoneagent.app.action.SHOW_EXPANDED"
@@ -1060,6 +1120,31 @@ class OverlayHudService : Service() {
 
         private val _isRunningService = MutableStateFlow(false)
         val isRunningService: StateFlow<Boolean> = _isRunningService
+
+        internal fun shouldKeepOverlayVisible(
+            isAppInForeground: Boolean,
+            isPinnedByUser: Boolean,
+            bubbleOnlyDuringTasks: Boolean,
+            floatingBubbleEnabled: Boolean,
+            isRunning: Boolean,
+            isLiveMode: Boolean,
+            isListening: Boolean,
+            isTranscribing: Boolean,
+            isSpeaking: Boolean,
+            hasPendingConfirmation: Boolean,
+            isExpanded: Boolean
+        ): Boolean {
+            val hasActiveSession = isRunning ||
+                isLiveMode ||
+                isListening ||
+                isTranscribing ||
+                isSpeaking ||
+                hasPendingConfirmation
+            if (hasActiveSession) return true
+            if (isPinnedByUser || isExpanded) return true
+            if (!isAppInForeground && floatingBubbleEnabled && !bubbleOnlyDuringTasks) return true
+            return false
+        }
 
         fun sendAction(context: Context, action: String) {
             if (!Settings.canDrawOverlays(context)) return

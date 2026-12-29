@@ -275,7 +275,12 @@ class SystemIntegrationV35Test {
             every { downloadState } returns MutableStateFlow(ModelDownloadState.Idle)
             every { downloadedModels } returns MutableStateFlow(emptyList())
         }
-        val voiceManager = VoiceManager(ctx, settingsRepo, mockk<CloudSttProvider>(relaxed = true))
+        val voiceManager = VoiceManager(
+            ctx,
+            settingsRepo,
+            mockk<CloudSttProvider>(relaxed = true),
+            mockk<com.phoneagent.app.voice.CloudTtsProvider>(relaxed = true)
+        )
         val router = HybridLlmRouter(localProvider, mockk<CloudApiProvider>(relaxed = true), settingsRepo)
         val orchestrator = AgentOrchestrator(
             llmRouter = router,

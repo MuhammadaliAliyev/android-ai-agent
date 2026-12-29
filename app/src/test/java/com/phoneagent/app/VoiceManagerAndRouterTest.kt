@@ -52,7 +52,8 @@ class VoiceManagerAndRouterTest {
         val prefs = ctx.getSharedPreferences("voice_prefs", Context.MODE_PRIVATE)
         val repo = SettingsRepository(prefs)
         val cloudStt = mockk<CloudSttProvider>(relaxed = true)
-        val voice = VoiceManager(ctx, repo, cloudStt)
+        val cloudTts = mockk<com.phoneagent.app.voice.CloudTtsProvider>(relaxed = true)
+        val voice = VoiceManager(ctx, repo, cloudStt, cloudTts)
 
         val uzErr = voice.mapSpeechError(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, "uz")
         assertTrue(uzErr.contains("Mikrofon"))

@@ -70,9 +70,11 @@ import androidx.compose.ui.unit.dp
 import com.phoneagent.app.data.CloudProviderType
 import com.phoneagent.app.data.SttEngine
 import com.phoneagent.app.data.ThemeMode
+import com.phoneagent.app.data.TtsEngine
 import com.phoneagent.app.data.VisionMode
 import com.phoneagent.app.overlay.OverlayHudService
 import com.phoneagent.app.ui.MainViewModel
+import com.phoneagent.app.voice.CloudTtsProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -427,12 +429,96 @@ fun SettingsScreen(vm: MainViewModel) {
                     }
                 )
 
+                Text(
+                    text = if (isUz) "Ovoz chiqarish dvigateli (TTS API):" else "Text-to-Speech Engine (TTS API):",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.ttsEngine == TtsEngine.ANDROID_NATIVE,
+                        onClick = { vm.updateSettings { it.copy(ttsEngine = TtsEngine.ANDROID_NATIVE) } },
+                        label = { Text(if (isUz) "Android (Tezkor)" else "Android Native") },
+                        modifier = Modifier.testTag("tts_android_chip")
+                    )
+                    FilterChip(
+                        selected = settings.ttsEngine == TtsEngine.CLOUD_AI,
+                        onClick = { vm.updateSettings { it.copy(ttsEngine = TtsEngine.CLOUD_AI) } },
+                        label = { Text(if (isUz) "Cloud AI TTS (Tabiiy)" else "Cloud AI TTS") },
+                        modifier = Modifier.testTag("tts_cloud_chip")
+                    )
+                }
+
+                if (settings.ttsEngine == TtsEngine.CLOUD_AI) {
+                    val ttsModelPresets = if (settings.cloudProvider == CloudProviderType.GEMINI) {
+                        CloudTtsProvider.GEMINI_TTS_MODELS
+                    } else {
+                        CloudTtsProvider.OPENAI_TTS_MODELS
+                    }
+                    val ttsVoicePresets = if (settings.cloudProvider == CloudProviderType.GEMINI) {
+                        CloudTtsProvider.GEMINI_VOICES
+                    } else {
+                        CloudTtsProvider.OPENAI_VOICES
+                    }
+
+                    OutlinedTextField(
+                        value = settings.ttsModelName,
+                        onValueChange = { m -> vm.updateSettings { it.copy(ttsModelName = m.trim()) } },
+                        label = { Text(if (isUz) "TTS API modeli" else "TTS API Model") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tts_model_input")
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ttsModelPresets.forEach { preset ->
+                            AssistChip(
+                                onClick = { vm.updateSettings { it.copy(ttsModelName = preset) } },
+                                label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = settings.ttsVoiceName,
+                        onValueChange = { v -> vm.updateSettings { it.copy(ttsVoiceName = v.trim()) } },
+                        label = { Text(if (isUz) "TTS ovoz nomi (Voice)" else "TTS Voice Name") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tts_voice_input")
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ttsVoicePresets.forEach { voice ->
+                            FilterChip(
+                                selected = settings.ttsVoiceName.equals(voice, ignoreCase = true),
+                                onClick = { vm.updateSettings { it.copy(ttsVoiceName = voice) } },
+                                label = { Text(voice, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val sample = if (isUz) {
+                                "Salom! Men PhoneAgent AI yordamchingizman."
+                            } else {
+                                "Hello! I am your PhoneAgent AI assistant."
+                            }
+                            vm.voiceManager.speak(sample, settings.language)
+                        },
+                        modifier = Modifier.testTag("tts_test_button")
+                    ) {
+                        Text(if (isUz) "Ovozni sinab ko'rish" else "Test Voice")
+                    }
+                }
+
                 HorizontalDivider()
 
                 SettingSwitchRow(
-                    title = if (isUz) "Yumaloq suzuvchi yordamchi (Fonda)" else "Floating Round Bubble in Background",
-                    subtitle = if (isUz) "Ilovadan chiqqaningizda burchakda yumaloq tugma qoladi"
-                    else "Automatically show a round corner bubble when leaving the app",
+                    title = if (isUz) "Yumaloq suzuvchi yordamchi" else "Floating Round Bubble",
+                    subtitle = if (isUz) "Vazifa bajarilayotganda ekranda holat va to'xtatish tugmasini ko'rsatadi"
+                    else "Show live task status and stop button in a floating bubble",
                     checked = settings.floatingBubbleEnabled,
                     onCheckedChange = { checked ->
                         vm.updateSettings { it.copy(floatingBubbleEnabled = checked) }
@@ -441,6 +527,22 @@ fun SettingsScreen(vm: MainViewModel) {
                         }
                     }
                 )
+
+                if (settings.floatingBubbleEnabled) {
+                    SettingSwitchRow(
+                        title = if (isUz) "Vazifa tugagach avtomatik yashirish" else "Auto-Hide Bubble When Idle",
+                        subtitle = if (isUz) "Boshqa ilovalarda ishlayotganingizda yumaloq tugma o'z-o'zidan chiqib qolmaydi"
+                        else "Hide automatically after tasks finish so it doesn't reappear in other apps",
+                        checked = settings.bubbleOnlyDuringTasks,
+                        onCheckedChange = { checked ->
+                            vm.updateSettings { it.copy(bubbleOnlyDuringTasks = checked) }
+                            if (checked) {
+                                OverlayHudService.sendAction(context, OverlayHudService.ACTION_DISMISS_OVERLAY)
+                            }
+                        },
+                        switchTag = "bubble_only_during_tasks_switch"
+                    )
+                }
 
                 if (Settings.canDrawOverlays(context)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -482,7 +584,26 @@ fun SettingsScreen(vm: MainViewModel) {
                                     val defaultModel = if (provider == CloudProviderType.GEMINI &&
                                         !cfg.cloudModelName.startsWith("gemini")
                                     ) "gemini-2.5-flash" else cfg.cloudModelName
-                                    cfg.copy(cloudProvider = provider, cloudModelName = defaultModel)
+                                    val defaultTtsModel = when {
+                                        provider == CloudProviderType.GEMINI && !cfg.ttsModelName.startsWith("gemini") ->
+                                            CloudTtsProvider.DEFAULT_GEMINI_TTS_MODEL
+                                        provider == CloudProviderType.OPENAI_COMPATIBLE && cfg.ttsModelName.startsWith("gemini") ->
+                                            CloudTtsProvider.DEFAULT_OPENAI_TTS_MODEL
+                                        else -> cfg.ttsModelName
+                                    }
+                                    val defaultTtsVoice = when {
+                                        provider == CloudProviderType.GEMINI && cfg.ttsVoiceName in CloudTtsProvider.OPENAI_VOICES ->
+                                            CloudTtsProvider.DEFAULT_GEMINI_VOICE
+                                        provider == CloudProviderType.OPENAI_COMPATIBLE && cfg.ttsVoiceName in CloudTtsProvider.GEMINI_VOICES ->
+                                            CloudTtsProvider.DEFAULT_OPENAI_VOICE
+                                        else -> cfg.ttsVoiceName
+                                    }
+                                    cfg.copy(
+                                        cloudProvider = provider,
+                                        cloudModelName = defaultModel,
+                                        ttsModelName = defaultTtsModel,
+                                        ttsVoiceName = defaultTtsVoice
+                                    )
                                 }
                             },
                             label = { Text(label) }
@@ -767,7 +888,7 @@ fun SettingsScreen(vm: MainViewModel) {
         }
 
         Text(
-            text = "PhoneAgent AI v2.5.0",
+            text = "PhoneAgent AI v3.7.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)

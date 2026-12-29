@@ -405,7 +405,7 @@ fun ChatHomeScreen(
                 val subtitle = when {
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
-                    else -> if (isUz) "v2.5 • Chat, Live & Vision" else "v2.5 • Chat, Live & Vision"
+                    else -> if (isUz) "v3.7 • Chat, Live & Cloud TTS" else "v3.7 • Chat, Live & Cloud TTS"
                 }
                 Text(
                     text = subtitle,

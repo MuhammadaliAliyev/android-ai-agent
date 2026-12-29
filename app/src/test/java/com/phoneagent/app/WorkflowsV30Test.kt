@@ -363,7 +363,12 @@ class WorkflowsV30Test {
     @Test
     fun workflowsScreenAllowsCreatingDailyWorkflow() {
         val orchestrator = buildOrchestrator()
-        val voiceManager = VoiceManager(ctx, settingsRepo, mockk<CloudSttProvider>(relaxed = true))
+        val voiceManager = VoiceManager(
+            ctx,
+            settingsRepo,
+            mockk<CloudSttProvider>(relaxed = true),
+            mockk<com.phoneagent.app.voice.CloudTtsProvider>(relaxed = true)
+        )
         val localProvider = mockk<LocalSlmProvider>(relaxed = true) {
             every { isModelLoaded } returns MutableStateFlow(false)
             every { loadedModelName } returns MutableStateFlow(null)

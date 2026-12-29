@@ -16,6 +16,7 @@ import javax.inject.Singleton
 enum class AiMode { LOCAL, CLOUD_API, HYBRID_AUTO }
 enum class CloudProviderType { GEMINI, OPENAI_COMPATIBLE }
 enum class SttEngine { ANDROID_NATIVE, CLOUD_AI_AUDIO }
+enum class TtsEngine { ANDROID_NATIVE, CLOUD_AI }
 enum class VisionMode { OFF, AUTO_FALLBACK, ALWAYS }
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class LocalDelegate { AUTO, CPU, GPU }
@@ -25,6 +26,9 @@ data class AgentSettings(
     val cloudProvider: CloudProviderType = CloudProviderType.GEMINI,
     val sttEngine: SttEngine = SttEngine.ANDROID_NATIVE,
     val sttModelName: String = "whisper-large-v3-turbo",
+    val ttsEngine: TtsEngine = TtsEngine.ANDROID_NATIVE,
+    val ttsModelName: String = "gemini-2.5-flash-preview-tts",
+    val ttsVoiceName: String = "Kore",
     val visionMode: VisionMode = VisionMode.AUTO_FALLBACK,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val apiKey: String = "",
@@ -46,6 +50,7 @@ data class AgentSettings(
     val voiceOutputEnabled: Boolean = true,
     val autoSendVoice: Boolean = true,
     val floatingBubbleEnabled: Boolean = true,
+    val bubbleOnlyDuringTasks: Boolean = true,
     val quickCommands: List<String> = emptyList()
 ) {
     fun normalized(): AgentSettings = copy(
@@ -57,6 +62,13 @@ data class AgentSettings(
         localMaxTokens = localMaxTokens.coerceIn(256, 2048),
         localIdleUnloadMinutes = localIdleUnloadMinutes.coerceIn(0, 30),
         sttModelName = sttModelName.trim().ifBlank { "whisper-large-v3-turbo" },
+        ttsModelName = ttsModelName.trim().ifBlank {
+            if (cloudProvider == CloudProviderType.GEMINI) "gemini-2.5-flash-preview-tts"
+            else "gpt-4o-mini-tts"
+        },
+        ttsVoiceName = ttsVoiceName.trim().ifBlank {
+            if (cloudProvider == CloudProviderType.GEMINI) "Kore" else "alloy"
+        },
         protectedPackages = protectedPackages
             .map { it.trim().lowercase() }
             .filter { it.isNotEmpty() }
@@ -107,6 +119,13 @@ class SettingsRepository(
                 )
             }.getOrDefault(SttEngine.ANDROID_NATIVE),
             sttModelName = prefs.getString("stt_model_name", "whisper-large-v3-turbo") ?: "whisper-large-v3-turbo",
+            ttsEngine = runCatching {
+                TtsEngine.valueOf(
+                    prefs.getString("tts_engine", TtsEngine.ANDROID_NATIVE.name) ?: TtsEngine.ANDROID_NATIVE.name
+                )
+            }.getOrDefault(TtsEngine.ANDROID_NATIVE),
+            ttsModelName = prefs.getString("tts_model_name", "gemini-2.5-flash-preview-tts") ?: "gemini-2.5-flash-preview-tts",
+            ttsVoiceName = prefs.getString("tts_voice_name", "Kore") ?: "Kore",
             visionMode = runCatching {
                 VisionMode.valueOf(
                     prefs.getString("vision_mode", VisionMode.AUTO_FALLBACK.name) ?: VisionMode.AUTO_FALLBACK.name
@@ -140,6 +159,7 @@ class SettingsRepository(
             voiceOutputEnabled = prefs.getBoolean("voice_output", true),
             autoSendVoice = prefs.getBoolean("auto_send_voice", true),
             floatingBubbleEnabled = prefs.getBoolean("floating_bubble", true),
+            bubbleOnlyDuringTasks = prefs.getBoolean("bubble_only_during_tasks", true),
             quickCommands = parsedQuick
         ).normalized()
     }
@@ -151,6 +171,9 @@ class SettingsRepository(
             .putString("cloud_provider", updated.cloudProvider.name)
             .putString("stt_engine", updated.sttEngine.name)
             .putString("stt_model_name", updated.sttModelName)
+            .putString("tts_engine", updated.ttsEngine.name)
+            .putString("tts_model_name", updated.ttsModelName)
+            .putString("tts_voice_name", updated.ttsVoiceName)
             .putString("vision_mode", updated.visionMode.name)
             .putString("theme_mode", updated.themeMode.name)
             .putString("api_key", updated.apiKey)
@@ -172,6 +195,7 @@ class SettingsRepository(
             .putBoolean("voice_output", updated.voiceOutputEnabled)
             .putBoolean("auto_send_voice", updated.autoSendVoice)
             .putBoolean("floating_bubble", updated.floatingBubbleEnabled)
+            .putBoolean("bubble_only_during_tasks", updated.bubbleOnlyDuringTasks)
             .putString("quick_commands", json.encodeToString(updated.quickCommands))
             .apply()
         _settings.value = updated

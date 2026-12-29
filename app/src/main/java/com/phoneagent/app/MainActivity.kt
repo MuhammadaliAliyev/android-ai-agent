@@ -203,7 +203,11 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         if (!isChangingConfigurations) {
             val cfg = vm.settings.value
-            if ((cfg.floatingBubbleEnabled || vm.isRunning.value || vm.isLiveMode.value) && Settings.canDrawOverlays(this)) {
+            val hasActiveWork = vm.isRunning.value || vm.isLiveMode.value
+            val shouldShowInBackground = hasActiveWork ||
+                (cfg.floatingBubbleEnabled && !cfg.bubbleOnlyDuringTasks) ||
+                OverlayHudService.isRunningService.value
+            if (shouldShowInBackground && Settings.canDrawOverlays(this)) {
                 OverlayHudService.sendAction(this, OverlayHudService.ACTION_APP_BACKGROUNDED)
             }
         }

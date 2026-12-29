@@ -57,7 +57,12 @@ class PhoneAgentComposeUiTest {
             override suspend fun clearAll() {}
         }
         val guardrail = SafetyGuardrail()
-        val voiceManager = VoiceManager(ctx, settingsRepo, mockk<CloudSttProvider>(relaxed = true))
+        val voiceManager = VoiceManager(
+            ctx,
+            settingsRepo,
+            mockk<CloudSttProvider>(relaxed = true),
+            mockk<com.phoneagent.app.voice.CloudTtsProvider>(relaxed = true)
+        )
         val cloudProvider = mockk<CloudApiProvider>(relaxed = true)
         val localProvider = mockk<LocalSlmProvider>(relaxed = true) {
             io.mockk.every { isModelLoaded } returns MutableStateFlow(false)

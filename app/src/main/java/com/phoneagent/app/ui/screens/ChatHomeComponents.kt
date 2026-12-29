@@ -61,6 +61,7 @@ import com.phoneagent.app.agent.ChatMessage
 import com.phoneagent.app.agent.TraceItem
 import com.phoneagent.app.data.AgentSettings
 import com.phoneagent.app.data.SttEngine
+import com.phoneagent.app.data.TtsEngine
 import com.phoneagent.app.data.VisionMode
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -404,6 +405,20 @@ internal fun QuickTuningSheetContent(
             checked = settings.voiceOutputEnabled,
             onCheckedChange = { checked -> onUpdate { it.copy(voiceOutputEnabled = checked) } }
         )
+
+        if (settings.voiceOutputEnabled) {
+            SettingSwitchRow(
+                title = if (isUz) "Cloud AI TTS (${settings.ttsVoiceName})" else "Cloud AI TTS (${settings.ttsVoiceName})",
+                subtitle = if (isUz) "API model (${settings.ttsModelName}) orqali tabiiy ovoz"
+                else "Natural speech via API model (${settings.ttsModelName})",
+                checked = settings.ttsEngine == TtsEngine.CLOUD_AI,
+                onCheckedChange = { enabled ->
+                    onUpdate {
+                        it.copy(ttsEngine = if (enabled) TtsEngine.CLOUD_AI else TtsEngine.ANDROID_NATIVE)
+                    }
+                }
+            )
+        }
 
         Spacer(Modifier.height(16.dp))
     }
