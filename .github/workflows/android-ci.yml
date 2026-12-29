@@ -29,12 +29,22 @@ jobs:
       - name: Run Android Lint
         run: ./gradlew lintDebug
 
-      - name: Assemble Debug APK
+      - name: Assemble Debug APK (arm64-v8a)
         run: ./gradlew assembleDebug
+
+      - name: Verify Release R8 Build & Shrinking
+        run: ./gradlew assembleRelease
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: PhoneAgent-AI-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+
+      - name: Upload Unsigned Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhoneAgent-AI-release-unsigned-apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
           retention-days: 14
