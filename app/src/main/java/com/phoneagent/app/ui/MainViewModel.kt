@@ -35,6 +35,7 @@ class MainViewModel @Inject constructor(
 
     val settings: StateFlow<AgentSettings> = settingsRepo.settings
     val isRunning: StateFlow<Boolean> = orchestrator.isRunning
+    val isLiveMode: StateFlow<Boolean> = orchestrator.isLiveMode
     val currentStep: StateFlow<Int> = orchestrator.currentStep
     val currentGoal: StateFlow<String> = orchestrator.currentGoal
     val statusMessage: StateFlow<String> = orchestrator.statusMessage
@@ -60,9 +61,20 @@ class MainViewModel @Inject constructor(
         orchestrator.startTask(goal)
     }
 
+    fun toggleLiveMode() {
+        orchestrator.toggleLiveMode()
+    }
+
+    fun stopLiveMode() {
+        orchestrator.stopLiveMode()
+    }
+
+    fun interruptAndListenInLiveMode() {
+        orchestrator.interruptAndListenInLiveMode()
+    }
+
     fun stopAgent() {
         orchestrator.stop()
-        voiceManager.cancelListening()
     }
 
     fun clearConversation() {

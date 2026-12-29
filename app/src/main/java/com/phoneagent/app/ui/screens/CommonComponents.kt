@@ -143,8 +143,8 @@ internal fun ReadinessBanner(
                     Icon(Icons.Default.WarningAmber, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (isUz) "Telefonni boshqarish uchun Maxsus imkoniyatlar (Accessibility) xizmatini yoqing."
-                        else "Enable Accessibility Service so PhoneAgent can control the screen.",
+                        text = if (isUz) "Oddiy chat ishlaydi • Telefonni boshqarish uchun Maxsus imkoniyatlarni yoqing."
+                        else "Normal chat works • Enable Accessibility Service for screen control.",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f)
                     )

@@ -15,10 +15,13 @@ import javax.inject.Singleton
 
 enum class AiMode { LOCAL, CLOUD_API, HYBRID_AUTO }
 enum class CloudProviderType { GEMINI, OPENAI_COMPATIBLE }
+enum class SttEngine { ANDROID_NATIVE, CLOUD_AI_AUDIO }
 
 data class AgentSettings(
     val aiMode: AiMode = AiMode.CLOUD_API,
     val cloudProvider: CloudProviderType = CloudProviderType.GEMINI,
+    val sttEngine: SttEngine = SttEngine.ANDROID_NATIVE,
+    val sttModelName: String = "whisper-large-v3-turbo",
     val apiKey: String = "",
     val baseUrl: String = "https://openrouter.ai/api/v1",
     val cloudModelName: String = "gemini-2.5-flash",
@@ -45,6 +48,7 @@ data class AgentSettings(
         loopThreshold = loopThreshold.coerceIn(2, 6),
         temperature = temperature.coerceIn(0.0f, 1.0f),
         localMaxTokens = localMaxTokens.coerceIn(256, 2048),
+        sttModelName = sttModelName.trim().ifBlank { "whisper-large-v3-turbo" },
         protectedPackages = protectedPackages
             .map { it.trim().lowercase() }
             .filter { it.isNotEmpty() }
@@ -89,6 +93,12 @@ class SettingsRepository(
                     prefs.getString("cloud_provider", CloudProviderType.GEMINI.name) ?: CloudProviderType.GEMINI.name
                 )
             }.getOrDefault(CloudProviderType.GEMINI),
+            sttEngine = runCatching {
+                SttEngine.valueOf(
+                    prefs.getString("stt_engine", SttEngine.ANDROID_NATIVE.name) ?: SttEngine.ANDROID_NATIVE.name
+                )
+            }.getOrDefault(SttEngine.ANDROID_NATIVE),
+            sttModelName = prefs.getString("stt_model_name", "whisper-large-v3-turbo") ?: "whisper-large-v3-turbo",
             apiKey = prefs.getString("api_key", "") ?: "",
             baseUrl = prefs.getString("base_url", "https://openrouter.ai/api/v1") ?: "https://openrouter.ai/api/v1",
             cloudModelName = prefs.getString("cloud_model", "gemini-2.5-flash") ?: "gemini-2.5-flash",
@@ -115,6 +125,8 @@ class SettingsRepository(
         prefs.edit()
             .putString("ai_mode", updated.aiMode.name)
             .putString("cloud_provider", updated.cloudProvider.name)
+            .putString("stt_engine", updated.sttEngine.name)
+            .putString("stt_model_name", updated.sttModelName)
             .putString("api_key", updated.apiKey)
             .putString("base_url", updated.baseUrl)
             .putString("cloud_model", updated.cloudModelName)

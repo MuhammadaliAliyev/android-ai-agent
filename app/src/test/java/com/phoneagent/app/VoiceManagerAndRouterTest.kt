@@ -9,6 +9,7 @@ import com.phoneagent.app.data.SettingsRepository
 import com.phoneagent.app.llm.CloudApiProvider
 import com.phoneagent.app.llm.HybridLlmRouter
 import com.phoneagent.app.llm.LocalSlmProvider
+import com.phoneagent.app.voice.CloudSttProvider
 import com.phoneagent.app.voice.VoiceManager
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
@@ -48,7 +49,10 @@ class VoiceManagerAndRouterTest {
     @Test
     fun voiceManagerMapsErrorsAndCreatesLocalizedRecognizerIntent() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val voice = VoiceManager(ctx)
+        val prefs = ctx.getSharedPreferences("voice_prefs", Context.MODE_PRIVATE)
+        val repo = SettingsRepository(prefs)
+        val cloudStt = mockk<CloudSttProvider>(relaxed = true)
+        val voice = VoiceManager(ctx, repo, cloudStt)
 
         val uzErr = voice.mapSpeechError(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, "uz")
         assertTrue(uzErr.contains("Mikrofon"))

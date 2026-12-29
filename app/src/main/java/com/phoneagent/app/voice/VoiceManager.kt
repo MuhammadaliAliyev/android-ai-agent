@@ -14,25 +14,44 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.ContextCompat
+import com.phoneagent.app.data.SettingsRepository
+import com.phoneagent.app.data.SttEngine
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class VoiceManager @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val settingsRepo: SettingsRepository,
+    private val cloudSttProvider: CloudSttProvider
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val voiceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var currentTtsOnDone: (() -> Unit)? = null
+
     private var speechRecognizer: SpeechRecognizer? = null
     private var latestPartialTranscript: String = ""
 
+    private var cloudRecorder: WavAudioRecorder? = null
+    private var cloudRecordingJob: Job? = null
+
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening
+
+    private val _isTranscribing = MutableStateFlow(false)
+    val isTranscribing: StateFlow<Boolean> = _isTranscribing
 
     private val _partialText = MutableStateFlow("")
     val partialText: StateFlow<String> = _partialText
@@ -60,11 +79,17 @@ class VoiceManager @Inject constructor(
 
                             override fun onDone(utteranceId: String?) {
                                 _isSpeaking.value = false
+                                val cb = currentTtsOnDone
+                                currentTtsOnDone = null
+                                cb?.let { runOnMain(it) }
                             }
 
                             @Deprecated("Deprecated in Java")
                             override fun onError(utteranceId: String?) {
                                 _isSpeaking.value = false
+                                val cb = currentTtsOnDone
+                                currentTtsOnDone = null
+                                cb?.let { runOnMain(it) }
                             }
                         })
                     }
@@ -102,21 +127,44 @@ class VoiceManager @Inject constructor(
         }
     }
 
-    fun speak(text: String, langCode: String = "uz") {
-        if (text.isBlank() || !ttsReady) return
+    fun speak(
+        text: String,
+        langCode: String = "uz",
+        onDone: (() -> Unit)? = null
+    ) {
+        if (text.isBlank() || !ttsReady) {
+            onDone?.let { runOnMain(it) }
+            return
+        }
         runOnMain {
             runCatching {
                 configureTtsLanguage(langCode)
+                currentTtsOnDone = onDone
                 _isSpeaking.value = true
-                tts?.speak(text.take(600), TextToSpeech.QUEUE_FLUSH, null, "agent_tts_${System.currentTimeMillis()}")
+                val res = tts?.speak(
+                    text.take(650),
+                    TextToSpeech.QUEUE_FLUSH,
+                    null,
+                    "agent_tts_${System.currentTimeMillis()}"
+                )
+                if (res != TextToSpeech.SUCCESS) {
+                    _isSpeaking.value = false
+                    val cb = currentTtsOnDone
+                    currentTtsOnDone = null
+                    cb?.invoke()
+                }
             }.onFailure {
                 _isSpeaking.value = false
+                val cb = currentTtsOnDone
+                currentTtsOnDone = null
+                cb?.invoke()
             }
         }
     }
 
     fun stopSpeaking() {
         runOnMain {
+            currentTtsOnDone = null
             runCatching { tts?.stop() }
             _isSpeaking.value = false
         }
@@ -141,8 +189,92 @@ class VoiceManager @Inject constructor(
         onError: (String) -> Unit = {},
         onUseFallbackIntent: ((Intent) -> Unit)? = null
     ) {
+        val cfg = settingsRepo.settings.value
+        val useCloudAudio = cfg.sttEngine == SttEngine.CLOUD_AI_AUDIO && cfg.apiKey.isNotBlank()
+        if (useCloudAudio) {
+            startCloudAudioListening(langCode, onResult, onError)
+        } else {
+            startNativeListening(langCode, onResult, onError, onUseFallbackIntent)
+        }
+    }
+
+    private fun startCloudAudioListening(
+        langCode: String,
+        onResult: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
         runOnMain {
             stopSpeaking()
+            cancelListeningInternal()
+            _voiceError.value = null
+            _partialText.value = ""
+
+            if (!hasMicPermission()) {
+                val msg = localizedError(
+                    langCode,
+                    "Mikrofon ruxsati berilmagan. Ruxsat bering.",
+                    "Microphone permission is required."
+                )
+                _voiceError.value = msg
+                onError(msg)
+                return@runOnMain
+            }
+
+            val recorder = WavAudioRecorder()
+            cloudRecorder = recorder
+            _isListening.value = true
+            _partialText.value = if (langCode == "uz") "Cloud AI audio yozilmoqda..." else "Recording for Cloud AI STT..."
+
+            cloudRecordingJob = voiceScope.launch {
+                val recResult = recorder.recordUntilSilence(
+                    onAmplitudeLevel = { lvl -> _audioLevel.value = lvl }
+                )
+                _isListening.value = false
+                _audioLevel.value = 0f
+
+                val wavBytes = recResult.getOrElse { err ->
+                    _partialText.value = ""
+                    val msg = err.message ?: localizedError(
+                        langCode,
+                        "Ovoz yozib olinmadi.",
+                        "Failed to capture audio."
+                    )
+                    _voiceError.value = msg
+                    onError(msg)
+                    return@launch
+                }
+
+                _isTranscribing.value = true
+                _partialText.value = if (langCode == "uz") "AI matnga aylantirmoqda..." else "Transcribing with AI..."
+                val sttRes = cloudSttProvider.transcribe(wavBytes, langCode)
+                _isTranscribing.value = false
+                _partialText.value = ""
+
+                sttRes.fold(
+                    onSuccess = { text -> onResult(text) },
+                    onFailure = { err ->
+                        val msg = err.message ?: localizedError(
+                            langCode,
+                            "Ovozni aniqlashda xatolik.",
+                            "Cloud STT error."
+                        )
+                        _voiceError.value = msg
+                        onError(msg)
+                    }
+                )
+            }
+        }
+    }
+
+    private fun startNativeListening(
+        langCode: String,
+        onResult: (String) -> Unit,
+        onError: (String) -> Unit,
+        onUseFallbackIntent: ((Intent) -> Unit)?
+    ) {
+        runOnMain {
+            stopSpeaking()
+            cancelListeningInternal()
             _voiceError.value = null
             _partialText.value = ""
             latestPartialTranscript = ""
@@ -168,8 +300,8 @@ class VoiceManager @Inject constructor(
                 }
                 val msg = localizedError(
                     langCode,
-                    "Qurilmada ovozni aniqlash xizmati topilmadi (Google Speech Services o'rnating).",
-                    "Speech recognition service not found on this device."
+                    "Qurilmada ovozni aniqlash xizmati topilmadi. Sozlamalardan 'Cloud AI Audio' STT ni yoqing.",
+                    "Speech recognition service not found. Switch to 'Cloud AI Audio' STT in Settings."
                 )
                 _voiceError.value = msg
                 _isListening.value = false
@@ -203,7 +335,6 @@ class VoiceManager @Inject constructor(
                     override fun onError(error: Int) {
                         _isListening.value = false
                         _audioLevel.value = 0f
-                        // Recover partial speech if recognizer timed out right after transcribing words
                         val salvaged = latestPartialTranscript.trim()
                         if (salvaged.isNotEmpty() && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
                             latestPartialTranscript = ""
@@ -214,12 +345,9 @@ class VoiceManager @Inject constructor(
                         if (error == SpeechRecognizer.ERROR_CLIENT && salvaged.isEmpty()) {
                             return
                         }
-                        // If direct service binding fails on custom OEM ROM, fall back to system dialog
-                        if ((error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED) &&
-                            onUseFallbackIntent != null
-                        ) {
+                        if (error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED && onUseFallbackIntent != null) {
                             val fallback = createRecognizerActivityIntent(langCode)
-                            if (error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS && canResolveActivity(fallback)) {
+                            if (canResolveActivity(fallback)) {
                                 onUseFallbackIntent(fallback)
                                 return
                             }
@@ -290,6 +418,7 @@ class VoiceManager @Inject constructor(
 
     fun stopListening() {
         runOnMain {
+            cloudRecorder?.requestStop()
             runCatching { speechRecognizer?.stopListening() }
             _isListening.value = false
             _audioLevel.value = 0f
@@ -298,12 +427,21 @@ class VoiceManager @Inject constructor(
 
     fun cancelListening() {
         runOnMain {
-            latestPartialTranscript = ""
-            _partialText.value = ""
-            _isListening.value = false
-            _audioLevel.value = 0f
-            destroyRecognizerInternal()
+            cancelListeningInternal()
         }
+    }
+
+    private fun cancelListeningInternal() {
+        cloudRecorder?.requestStop()
+        cloudRecorder = null
+        cloudRecordingJob?.cancel()
+        cloudRecordingJob = null
+        latestPartialTranscript = ""
+        _partialText.value = ""
+        _isListening.value = false
+        _isTranscribing.value = false
+        _audioLevel.value = 0f
+        destroyRecognizerInternal()
     }
 
     fun createRecognizerActivityIntent(langCode: String): Intent {

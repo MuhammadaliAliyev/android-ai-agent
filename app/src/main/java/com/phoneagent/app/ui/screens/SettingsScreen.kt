@@ -63,6 +63,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.phoneagent.app.data.CloudProviderType
+import com.phoneagent.app.data.SttEngine
 import com.phoneagent.app.overlay.OverlayHudService
 import com.phoneagent.app.ui.MainViewModel
 import kotlinx.coroutines.Dispatchers
@@ -367,6 +368,55 @@ fun SettingsScreen(vm: MainViewModel) {
 
                 HorizontalDivider()
 
+                Text(
+                    text = if (isUz) "Ovozni tanish dvigateli (STT 2.0):" else "Speech Recognition Engine (STT 2.0):",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.sttEngine == SttEngine.ANDROID_NATIVE,
+                        onClick = { vm.updateSettings { it.copy(sttEngine = SttEngine.ANDROID_NATIVE) } },
+                        label = { Text(if (isUz) "Android (Tezkor)" else "Android Native") },
+                        modifier = Modifier.testTag("stt_android_chip")
+                    )
+                    FilterChip(
+                        selected = settings.sttEngine == SttEngine.CLOUD_AI_AUDIO,
+                        onClick = { vm.updateSettings { it.copy(sttEngine = SttEngine.CLOUD_AI_AUDIO) } },
+                        label = { Text(if (isUz) "Cloud AI Audio (Aniq)" else "Cloud AI Audio") },
+                        modifier = Modifier.testTag("stt_cloud_chip")
+                    )
+                }
+                Text(
+                    text = if (settings.sttEngine == SttEngine.CLOUD_AI_AUDIO) {
+                        if (isUz) "O'zbekcha nutqni yuqori aniqlikda tanish uchun Gemini Audio yoki Whisper API ishlatiladi."
+                        else "Uses Gemini Audio or Groq/OpenAI Whisper for high-accuracy Uzbek & multilingual speech."
+                    } else {
+                        if (isUz) "Qurilmadagi standart ovoz tanish xizmati (jonli so'zma-so'z yozish)."
+                        else "Device built-in SpeechRecognizer with live partial captions."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (settings.sttEngine == SttEngine.CLOUD_AI_AUDIO && settings.cloudProvider == CloudProviderType.OPENAI_COMPATIBLE) {
+                    OutlinedTextField(
+                        value = settings.sttModelName,
+                        onValueChange = { m -> vm.updateSettings { it.copy(sttModelName = m.trim()) } },
+                        label = { Text(if (isUz) "Whisper STT modeli" else "Whisper STT Model") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("whisper-large-v3-turbo", "whisper-1").forEach { preset ->
+                            AssistChip(
+                                onClick = { vm.updateSettings { it.copy(sttModelName = preset) } },
+                                label = { Text(preset) }
+                            )
+                        }
+                    }
+                }
+
                 SettingSwitchRow(
                     title = if (isUz) "Ovozli buyruqni darhol bajarish" else "Auto-Run Voice Commands",
                     subtitle = if (isUz) "Mikrofonga gapirib bo'lishingiz bilan buyruq avtomatik boshlanadi"
@@ -611,7 +661,7 @@ fun SettingsScreen(vm: MainViewModel) {
         }
 
         Text(
-            text = "PhoneAgent AI v2.1.0",
+            text = "PhoneAgent AI v2.2.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)

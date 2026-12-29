@@ -61,6 +61,9 @@ class AgentOrchestrator @Inject constructor(
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning
 
+    private val _isLiveMode = MutableStateFlow(false)
+    val isLiveMode: StateFlow<Boolean> = _isLiveMode
+
     private val _currentGoal = MutableStateFlow("")
     val currentGoal: StateFlow<String> = _currentGoal
 
@@ -94,15 +97,28 @@ class AgentOrchestrator @Inject constructor(
     @Volatile
     private var stopRequested = false
 
-    private fun buildSystemPrompt(langCode: String): String {
+    private fun buildSystemPrompt(langCode: String, accessibilityAvailable: Boolean): String {
         val replyLang = if (langCode == "uz") "Uzbek (O'zbek tilida)" else "English"
-        return """
-You are PhoneAgent, an autonomous Android AI Assistant capable of controlling the phone and answering user requests.
-Always write `thought` and final `message` in $replyLang.
-Return ONLY a valid JSON object matching this exact schema:
-{"thought":"short reasoning","action":"tap|tap_coordinates|long_press|input_text|clear_text|paste_text|press_enter|scroll|swipe|global_action|open_app|open_settings|flashlight|volume|set_alarm|dial|open_sms|set_clipboard|wait|done","params":{},"requires_confirmation":false,"is_done":false,"message":"optional final answer"}
+        val modeNote = if (accessibilityAvailable) {
+            "Phone screen control (Accessibility Service) IS ENABLED."
+        } else {
+            "Phone screen control (Accessibility Service) is currently OFF. You can STILL chat naturally and answer any question, or execute direct system actions (open_app, open_settings, flashlight, volume, set_alarm, dial, open_sms)."
+        }
 
-Action params reference:
+        return """
+You are PhoneAgent AI, a friendly, smart conversational assistant AND autonomous Android controller.
+$modeNote
+Always reply naturally in $replyLang.
+
+Return a valid JSON object matching this schema:
+{"thought":"short reasoning","action":"chat|tap|tap_coordinates|long_press|input_text|clear_text|paste_text|press_enter|scroll|swipe|global_action|open_app|open_settings|flashlight|volume|set_alarm|dial|open_sms|set_clipboard|wait|done","params":{},"requires_confirmation":false,"is_done":false,"message":"reply to user"}
+
+CRITICAL CONVERSATION RULE:
+- If the user is greeting you, chatting casually, asking a general knowledge question, asking for advice/translation/coding/explanations, or anything that does NOT require operating apps on the phone:
+  DO NOT touch the screen and DO NOT return an error! Immediately reply naturally with:
+  {"thought":"Casual chat or Q&A","action":"chat","params":{},"requires_confirmation":false,"is_done":true,"message":"<your friendly, helpful conversational reply in $replyLang>"}
+
+Device control action params (use ONLY when the user asks to perform an action on the phone):
 - tap / long_press: {"node_id": 12}
 - tap_coordinates: {"x": 540, "y": 1200}
 - input_text: {"node_id": 5, "text": "hello"}
@@ -121,18 +137,108 @@ Action params reference:
 - open_sms: {"phone": "+998901234567", "body": "Text"}
 - set_clipboard: {"text": "copied text"}
 - wait: {"ms": 1000}
-- done: {"message": "Final response to user"} (also set "is_done": true)
+- done / chat: {"message": "Final response"} (also set "is_done": true)
 
-Rules:
-1. If the user asks a general question or the goal is already achieved, immediately return action="done", is_done=true, and put your helpful answer in `message`.
-2. After typing a search query into a search bar, use `press_enter` or tap the Search/Send button.
-3. Set requires_confirmation=true before payments, money transfers, deleting data/messages, purchases, or sending final messages.
+Safety Rule:
+- Set requires_confirmation=true before payments, money transfers, deleting data/messages, purchases, or sending final messages.
 """.trimIndent()
     }
 
     /**
-     * Launches the task inside the application-scoped [orchestratorScope] so the agent continues
-     * running reliably in the background even if the user leaves or closes MainActivity.
+     * Toggles Gemini Live hands-free continuous voice conversation mode.
+     */
+    fun toggleLiveMode() {
+        if (_isLiveMode.value) {
+            stopLiveMode()
+        } else {
+            startLiveMode()
+        }
+    }
+
+    fun startLiveMode() {
+        val cfg = settingsRepo.settings.value
+        val isUz = cfg.language == "uz"
+        if (!voiceManager.hasMicPermission()) {
+            updateStatus(if (isUz) "Mikrofon ruxsati kerak" else "Mic permission needed")
+            return
+        }
+        _isLiveMode.value = true
+        OverlayHudService.onEmergencyStop = { stop() }
+        updateStatus(if (isUz) "✨ Live rejim faol • Gapiring" else "✨ Live mode active • Speak")
+        listenNextLiveTurn()
+    }
+
+    fun stopLiveMode() {
+        _isLiveMode.value = false
+        voiceManager.cancelListening()
+        voiceManager.stopSpeaking()
+        val isUz = settingsRepo.settings.value.language == "uz"
+        if (!_isRunning.value) {
+            updateStatus(if (isUz) "Tayyor" else "Ready")
+        }
+    }
+
+    /**
+     * Barge-in helper: if the AI is speaking during Live Mode and user taps mic/orb,
+     * immediately cut off TTS and start listening to the user.
+     */
+    fun interruptAndListenInLiveMode() {
+        if (!_isLiveMode.value) {
+            startLiveMode()
+            return
+        }
+        voiceManager.stopSpeaking()
+        if (!_isRunning.value) {
+            listenNextLiveTurn()
+        }
+    }
+
+    private fun listenNextLiveTurn() {
+        if (!_isLiveMode.value || _isRunning.value) return
+        val cfg = settingsRepo.settings.value
+        val isUz = cfg.language == "uz"
+        updateStatus(if (isUz) "✨ Live • Tinglanmoqda..." else "✨ Live • Listening...")
+
+        voiceManager.startListening(
+            langCode = cfg.language,
+            onResult = { spoken ->
+                if (!_isLiveMode.value) return@startListening
+                if (isLiveExitPhrase(spoken)) {
+                    stopLiveMode()
+                    val bye = if (isUz) "Live suhbat tugatildi." else "Live conversation ended."
+                    updateStatus(bye)
+                    if (cfg.voiceOutputEnabled) {
+                        voiceManager.speak(bye, cfg.language)
+                    }
+                    return@startListening
+                }
+                startTask(spoken)
+            },
+            onError = { _ ->
+                if (!_isLiveMode.value || _isRunning.value) return@startListening
+                // Gently retry listening in Live Mode after a short pause instead of dying on brief silence
+                orchestratorScope.launch {
+                    delay(1200)
+                    if (_isLiveMode.value && !_isRunning.value) {
+                        listenNextLiveTurn()
+                    }
+                }
+            }
+        )
+    }
+
+    fun isLiveExitPhrase(text: String): Boolean {
+        val normalized = text.trim().lowercase()
+        val exitPhrases = setOf(
+            "to'xta", "toxta", "to'xtat", "yetarli", "bas", "tugat", "suhbatni tugat", "live ni yop",
+            "stop", "end live", "stop live", "bye", "exit", "cancel", "xayr"
+        )
+        return normalized in exitPhrases
+    }
+
+    /**
+     * Launches a prompt (either casual chat or multi-step phone control) inside the
+     * application-scoped [orchestratorScope] so it survives leaving MainActivity.
      */
     fun startTask(userGoal: String, onStarted: (() -> Unit)? = null) {
         val cleanGoal = userGoal.trim()
@@ -141,32 +247,43 @@ Rules:
         onStarted?.invoke()
 
         activeJob = orchestratorScope.launch {
-            // Capture recent history BEFORE inserting the current user goal for multi-turn context
             val priorContext = chatMessageDao.getRecent(limit = 6)
             chatMessageDao.insert(ChatMessageEntity(isUser = true, text = cleanGoal))
 
             val cfg = settingsRepo.settings.value
-            val runningLabel = if (cfg.language == "uz") "Bajarilmoqda..." else "Running..."
+            val runningLabel = if (cfg.language == "uz") "O'ylamoqda..." else "Thinking..."
             _lastResult.value = runningLabel
 
             val result = runTask(cleanGoal, priorContext)
             _lastResult.value = result
-            val isErr = result.startsWith("AI Error") ||
-                result.startsWith("AI xatosi") ||
-                result.contains("Accessibility Service") ||
-                result.contains("Maxsus imkoniyatlar")
+            val isErr = result.startsWith("AI Error") || result.startsWith("AI xatosi")
 
             chatMessageDao.insert(
                 ChatMessageEntity(
                     isUser = false,
                     text = result,
                     isError = isErr,
-                    stepsExecuted = _trace.value.size
+                    stepsExecuted = _trace.value.count { it.action != "chat" && it.action != "done" }
                 )
             )
 
-            if (settingsRepo.settings.value.voiceOutputEnabled) {
-                voiceManager.speak(result, settingsRepo.settings.value.language)
+            val shouldResumeLive = _isLiveMode.value && !stopRequested
+            if (settingsRepo.settings.value.voiceOutputEnabled || shouldResumeLive) {
+                voiceManager.speak(
+                    text = result,
+                    langCode = settingsRepo.settings.value.language,
+                    onDone = {
+                        if (_isLiveMode.value && !stopRequested) {
+                            orchestratorScope.launch {
+                                delay(450)
+                                listenNextLiveTurn()
+                            }
+                        }
+                    }
+                )
+            } else if (shouldResumeLive) {
+                delay(450)
+                listenNextLiveTurn()
             }
         }
     }
@@ -181,11 +298,13 @@ Rules:
 
     fun stop() {
         stopRequested = true
+        _isLiveMode.value = false
         safetyGuardrail.resolve(false)
         activeJob?.cancel()
         activeJob = null
         _isRunning.value = false
         _currentStep.value = 0
+        voiceManager.cancelListening()
         voiceManager.stopSpeaking()
         val isUz = settingsRepo.settings.value.language == "uz"
         val stoppedText = if (isUz) "To'xtatildi" else "Stopped"
@@ -199,17 +318,6 @@ Rules:
         val cfg = settingsRepo.settings.value
         val isUz = cfg.language == "uz"
 
-        val service = AgentAccessibilityService.instance
-        if (service == null) {
-            val msg = if (isUz) {
-                "Maxsus imkoniyatlar (Accessibility Service) yoqilmagan. 'Sozlash' bo'limidan PhoneAgent Boshqaruv Tizimini yoqing."
-            } else {
-                "Accessibility Service is not enabled. Please enable it in the Setup tab."
-            }
-            updateStatus(if (isUz) "Ruxsat kerak" else "Setup needed")
-            return msg
-        }
-
         stopRequested = false
         _isRunning.value = true
         _currentGoal.value = userGoal
@@ -222,10 +330,9 @@ Rules:
         var lastUiSignature = ""
         var sameUiCount = 0
         val maxSteps = cfg.maxSteps
-        val sysPrompt = buildSystemPrompt(cfg.language)
-        val conversationSummary = priorConversation.takeLast(4).joinToString("\n") { msg ->
+        val conversationSummary = priorConversation.takeLast(6).joinToString("\n") { msg ->
             val role = if (msg.isUser) "User" else "Assistant"
-            "$role: ${msg.text.take(180)}"
+            "$role: ${msg.text.take(220)}"
         }
 
         try {
@@ -235,73 +342,87 @@ Rules:
                 }
                 _currentStep.value = step
 
-                updateStatus(
-                    if (isUz) "$step/$maxSteps • Ekran kuzatilmoqda..." else "Step $step/$maxSteps • Observing..."
-                )
-                val uiJson = service.observeScreenJson(redactSensitiveData = cfg.redactSensitiveData)
-                val pkg = AgentAccessibilityService.currentPackage.value
+                val service = AgentAccessibilityService.instance
+                val sysPrompt = buildSystemPrompt(cfg.language, accessibilityAvailable = service != null)
 
-                // Banking / Protected App Guardrail
-                if (cfg.protectBankingApps &&
-                    pkg.isNotBlank() &&
-                    pkg !in approvedProtectedPackages &&
-                    safetyGuardrail.isProtectedPackage(pkg, cfg.protectedPackages.toSet())
-                ) {
+                val uiJson: String
+                val pkg: String
+                if (service != null) {
                     updateStatus(
-                        if (isUz) "Himoyalangan ilova aniqlandi..." else "Protected app detected..."
+                        if (isUz) "$step/$maxSteps • Ekran kuzatilmoqda..." else "Step $step/$maxSteps • Observing..."
                     )
-                    val promptDesc = if (isUz) {
-                        "Himoyalangan moliya/bank ilovasi ($pkg) ochiq. Agent bu ilovada davom etishiga ruxsat berasizmi?"
-                    } else {
-                        "Protected banking/payment app ($pkg) is in foreground. Allow PhoneAgent to continue inside it?"
-                    }
-                    val allowed = safetyGuardrail.requestUserApproval(promptDesc)
-                    if (!allowed) {
-                        recordStep(userGoal, step, "Blocked protected app: $pkg", "protected_app", "BLOCKED")
-                        updateStatus(if (isUz) "Bloklandi" else "Blocked")
-                        return if (isUz) {
-                            "Xavfsizlik sababli himoyalangan ilovada ($pkg) bajarish to'xtatildi."
+                    uiJson = service.observeScreenJson(redactSensitiveData = cfg.redactSensitiveData)
+                    pkg = AgentAccessibilityService.currentPackage.value
+
+                    // Banking / Protected App Guardrail
+                    if (cfg.protectBankingApps &&
+                        pkg.isNotBlank() &&
+                        pkg !in approvedProtectedPackages &&
+                        safetyGuardrail.isProtectedPackage(pkg, cfg.protectedPackages.toSet())
+                    ) {
+                        updateStatus(
+                            if (isUz) "Himoyalangan ilova aniqlandi..." else "Protected app detected..."
+                        )
+                        val promptDesc = if (isUz) {
+                            "Himoyalangan moliya/bank ilovasi ($pkg) ochiq. Agent bu ilovada davom etishiga ruxsat berasizmi?"
                         } else {
-                            "Stopped for safety: protected app ($pkg) was blocked by user."
+                            "Protected banking/payment app ($pkg) is in foreground. Allow PhoneAgent to continue inside it?"
                         }
+                        val allowed = safetyGuardrail.requestUserApproval(promptDesc)
+                        if (!allowed) {
+                            recordStep(userGoal, step, "Blocked protected app: $pkg", "protected_app", "BLOCKED")
+                            updateStatus(if (isUz) "Bloklandi" else "Blocked")
+                            return if (isUz) {
+                                "Xavfsizlik sababli himoyalangan ilovada ($pkg) bajarish to'xtatildi."
+                            } else {
+                                "Stopped for safety: protected app ($pkg) was blocked by user."
+                            }
+                        }
+                        approvedProtectedPackages.add(pkg)
                     }
-                    approvedProtectedPackages.add(pkg)
-                }
 
-                val currentSignature = "$pkg|$uiJson"
-                if (step > 1 && currentSignature == lastUiSignature) {
-                    sameUiCount++
-                } else {
-                    sameUiCount = 0
-                }
-                lastUiSignature = currentSignature
-
-                if (sameUiCount >= cfg.loopThreshold) {
-                    val abortMsg = if (isUz) {
-                        "To'xtatildi: ekran ${cfg.loopThreshold} marta ketma-ket o'zgarmadi."
+                    val currentSignature = "$pkg|$uiJson"
+                    if (step > 1 && currentSignature == lastUiSignature) {
+                        sameUiCount++
                     } else {
-                        "Aborted: UI did not change after ${cfg.loopThreshold} repeated actions."
+                        sameUiCount = 0
                     }
-                    updateStatus(if (isUz) "To'xtatildi" else "Aborted")
-                    return abortMsg
+                    lastUiSignature = currentSignature
+
+                    if (sameUiCount >= cfg.loopThreshold) {
+                        val abortMsg = if (isUz) {
+                            "To'xtatildi: ekran ${cfg.loopThreshold} marta ketma-ket o'zgarmadi."
+                        } else {
+                            "Aborted: UI did not change after ${cfg.loopThreshold} repeated actions."
+                        }
+                        updateStatus(if (isUz) "To'xtatildi" else "Aborted")
+                        return abortMsg
+                    }
+                } else {
+                    uiJson = "[]"
+                    pkg = ""
                 }
 
                 updateStatus(
-                    if (isUz) "$step/$maxSteps • AI o'ylamoqda..." else "Step $step/$maxSteps • Thinking..."
+                    if (isUz) "AI javob tayyorlamoqda..." else "AI is thinking..."
                 )
                 val userPrompt = buildString {
                     if (conversationSummary.isNotBlank()) {
-                        appendLine("Previous Conversation Context:")
+                        appendLine("Previous Conversation:")
                         appendLine(conversationSummary)
                     }
-                    appendLine("Current Goal: $userGoal")
+                    appendLine("User Message / Goal: $userGoal")
                     appendLine("Step: $step of $maxSteps")
-                    appendLine("Current Foreground App: ${pkg.ifBlank { "unknown" }}")
-                    appendLine("Recent Action History: ${history.takeLast(5).joinToString(" | ").ifBlank { "none" }}")
-                    if (sameUiCount >= 1) {
-                        appendLine("WARNING: Screen did not change after the previous action. Try press_enter, scroll, tap_coordinates, or open_app.")
+                    if (service != null) {
+                        appendLine("Current Foreground App: ${pkg.ifBlank { "unknown" }}")
+                        appendLine("Recent Action History: ${history.takeLast(5).joinToString(" | ").ifBlank { "none" }}")
+                        if (sameUiCount >= 1) {
+                            appendLine("WARNING: Screen did not change after the previous action. Try press_enter, scroll, tap_coordinates, or open_app.")
+                        }
+                        appendLine("Visible UI Elements: ${uiJson.take(6500)}")
+                    } else {
+                        appendLine("Accessibility Service: OFF (reply normally as chat, or use direct system actions if requested).")
                     }
-                    appendLine("Visible UI Elements: ${uiJson.take(6500)}")
                 }
 
                 val provider = llmRouter.activeProvider(step)
@@ -313,7 +434,8 @@ Rules:
                         return if (isUz) "AI xatosi: $errMsg" else "AI Error: $errMsg"
                     }
 
-                val parsed = StrictActionParser.parse(rawResp)
+                // Gracefully accept both structured JSON actions AND natural conversational chat replies!
+                val parsed = StrictActionParser.parseOrChatFallback(rawResp)
                 if (parsed.isFailure) {
                     recordStep(
                         userGoal,
@@ -326,13 +448,27 @@ Rules:
                 }
                 val decision = parsed.getOrThrow()
 
-                if (decision.isDone || decision.action.equals("done", ignoreCase = true)) {
+                val actionLower = decision.action.lowercase()
+                if (decision.isDone || actionLower == "done" || actionLower == "chat") {
                     val doneText = decision.message?.takeIf { it.isNotBlank() }
                         ?: decision.thought.takeIf { it.isNotBlank() }
                         ?: if (isUz) "Vazifa bajarildi." else "Task completed."
-                    recordStep(userGoal, step, decision.thought.ifBlank { doneText }, "done", "OK")
-                    updateStatus(if (isUz) "Bajarildi ✓" else "Done ✓")
+                    val logAction = if (actionLower == "chat") "chat" else "done"
+                    recordStep(userGoal, step, decision.thought.ifBlank { doneText.take(120) }, logAction, "OK")
+                    updateStatus(if (isUz) "Tayyor ✓" else "Done ✓")
                     return doneText
+                }
+
+                // If the AI requested a screen-level UI action while Accessibility Service is disabled, explain politely
+                if (service == null && requiresAccessibilityService(actionLower)) {
+                    val needAccMsg = if (isUz) {
+                        "Bu buyruqni ekranda bajarish uchun Maxsus imkoniyatlar (Accessibility Service) kerak. 'Sozlash' bo'limidan yoqing."
+                    } else {
+                        "This phone action requires Accessibility Service. Please enable it in the Setup tab."
+                    }
+                    recordStep(userGoal, step, needAccMsg, actionLower, "NEEDS_SETUP")
+                    updateStatus(if (isUz) "Ruxsat kerak" else "Setup needed")
+                    return needAccMsg
                 }
 
                 if (cfg.safetyConfirmEnabled &&
@@ -355,6 +491,15 @@ Rules:
                 history.add("Step $step: ${decision.action}(${decision.params}) -> $status")
                 recordStep(userGoal, step, decision.thought, decision.action, status)
 
+                // If Accessibility is off and a direct system intent succeeded, return completion right away
+                if (service == null && ok && actionLower != "wait") {
+                    val directDone = decision.message?.takeIf { it.isNotBlank() }
+                        ?: decision.thought.takeIf { it.isNotBlank() }
+                        ?: if (isUz) "Bajarildi." else "Done."
+                    updateStatus(if (isUz) "Bajarildi ✓" else "Done ✓")
+                    return directDone
+                }
+
                 delay(cfg.stepDelayMs.toLong())
             }
 
@@ -371,6 +516,13 @@ Rules:
             _isRunning.value = false
             _currentStep.value = 0
         }
+    }
+
+    private fun requiresAccessibilityService(actionLower: String): Boolean {
+        return actionLower in setOf(
+            "tap", "tap_coordinates", "long_press", "input_text", "clear_text",
+            "paste_text", "press_enter", "scroll", "swipe", "global_action", "set_clipboard"
+        )
     }
 
     internal suspend fun executeDecision(service: AgentAccessibilityService?, d: AgentStepDecision): Boolean {

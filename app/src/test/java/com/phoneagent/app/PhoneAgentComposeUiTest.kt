@@ -23,6 +23,7 @@ import com.phoneagent.app.ui.MainViewModel
 import com.phoneagent.app.ui.screens.ChatHomeScreen
 import com.phoneagent.app.ui.screens.SettingsScreen
 import com.phoneagent.app.ui.theme.PhoneAgentTheme
+import com.phoneagent.app.voice.CloudSttProvider
 import com.phoneagent.app.voice.VoiceManager
 import io.mockk.mockk
 import kotlinx.coroutines.flow.Flow
@@ -56,7 +57,7 @@ class PhoneAgentComposeUiTest {
             override suspend fun clearAll() {}
         }
         val guardrail = SafetyGuardrail()
-        val voiceManager = VoiceManager(ctx)
+        val voiceManager = VoiceManager(ctx, settingsRepo, mockk<CloudSttProvider>(relaxed = true))
         val cloudProvider = mockk<CloudApiProvider>(relaxed = true)
         val localProvider = mockk<LocalSlmProvider>(relaxed = true) {
             io.mockk.every { isModelLoaded } returns MutableStateFlow(false)
@@ -85,7 +86,7 @@ class PhoneAgentComposeUiTest {
     }
 
     @Test
-    fun chatHomeScreenDisplaysMicAndAcceptsCommandInput() {
+    fun chatHomeScreenDisplaysMicLiveButtonAndAcceptsCommandInput() {
         val vm = createViewModel()
         composeRule.setContent {
             PhoneAgentTheme {
@@ -94,13 +95,14 @@ class PhoneAgentComposeUiTest {
         }
 
         composeRule.onNodeWithTag("mic_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("live_mode_button").assertIsDisplayed()
         composeRule.onNodeWithTag("command_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("command_input").performTextInput("Telegramni och")
+        composeRule.onNodeWithTag("command_input").performTextInput("Salom, qalaysan?")
         composeRule.onNodeWithTag("send_button").assertIsDisplayed()
     }
 
     @Test
-    fun settingsScreenAllowsChangingMaxStepsAndPrivacyControls() {
+    fun settingsScreenAllowsChangingMaxStepsPrivacyAndSttEngine() {
         val vm = createViewModel()
         composeRule.setContent {
             PhoneAgentTheme {
@@ -117,5 +119,7 @@ class PhoneAgentComposeUiTest {
 
         composeRule.onNodeWithTag("redact_sensitive_switch").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("protect_banking_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("stt_android_chip").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("stt_cloud_chip").performScrollTo().assertIsDisplayed()
     }
 }

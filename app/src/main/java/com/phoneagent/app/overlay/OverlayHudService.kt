@@ -24,7 +24,11 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
@@ -47,13 +51,16 @@ import javax.inject.Inject
 import kotlin.math.abs
 
 /**
- * Gemini Live-inspired Floating Round Bubble & Mini-Assistant Overlay Service.
+ * Gemini Live-inspired Floating Round Bubble & Mini-Assistant Overlay Service (v2.2).
  *
- * - Runs as a foreground service so PhoneAgent stays alive when the user leaves the app.
- * - Collapsed state: sleek circular glowing orb parked on the screen edge (draggable + magnetic edge-snap).
- * - Tap orb: expands into a floating mini-assistant card with live status, Microphone voice input,
- *   Open App shortcut, Emergency STOP, and Safety Confirmation controls.
- * - Long-press orb: immediately toggles voice listening right from the corner bubble!
+ * - Collapsed state: draggable circular glowing orb with magnetic edge-snap.
+ *   - Tap: expands mini-assistant card.
+ *   - Long-press: toggles voice listening (or barge-in interrupt if Live Mode is active).
+ * - Expanded card:
+ *   - Live status + voice transcript + Gemini Live hands-free toggle (`✨ Live`).
+ *   - Direct text input bar (`⌨️`) with dynamic focus flag so it never steals keyboard focus unless opened.
+ *   - Quick 1-tap command chips right inside the floating card.
+ *   - Emergency STOP & Safety Confirmation controls.
  */
 @AndroidEntryPoint
 class OverlayHudService : Service() {
@@ -76,11 +83,16 @@ class OverlayHudService : Service() {
     private lateinit var headerBadgeText: TextView
     private lateinit var statusBodyText: TextView
     private lateinit var micActionBtn: TextView
+    private lateinit var liveActionBtn: TextView
     private lateinit var stopActionBtn: TextView
+    private lateinit var textInputRow: LinearLayout
+    private lateinit var overlayEditText: EditText
+    private lateinit var quickChipsContainer: LinearLayout
     private lateinit var confirmContainer: LinearLayout
     private lateinit var confirmPromptText: TextView
 
     private var isExpanded = false
+    private var isTextInputOpen = false
     private var isAppInForeground = false
     private var isPinnedInApp = false
     private var edgeSnapAnimator: ValueAnimator? = null
@@ -110,25 +122,28 @@ class OverlayHudService : Service() {
         when (intent?.action) {
             ACTION_STOP_AGENT -> {
                 orchestrator.stop()
-                voiceManager.cancelListening()
                 safetyGuardrail.resolve(false)
             }
             ACTION_DISMISS_OVERLAY -> {
                 isPinnedInApp = false
+                setTextInputMode(false)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_APP_FOREGROUNDED -> {
                 isAppInForeground = true
+                setTextInputMode(false)
                 updateOverlayVisibility()
             }
             ACTION_APP_BACKGROUNDED -> {
                 isAppInForeground = false
+                setTextInputMode(false)
                 setExpandedState(false)
                 updateOverlayVisibility()
             }
             ACTION_PIN_BUBBLE -> {
                 isPinnedInApp = true
+                setTextInputMode(false)
                 setExpandedState(false)
                 updateOverlayVisibility()
             }
@@ -215,7 +230,6 @@ class OverlayHudService : Service() {
     private fun setupFloatingViews() {
         val container = FrameLayout(this)
 
-        // 1. Collapsed Gemini-style Circular Floating Orb (58dp x 58dp)
         val orbSize = dp(58)
         orbBackground = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
@@ -250,7 +264,6 @@ class OverlayHudService : Service() {
             )
         }
 
-        // 2. Expanded Floating Mini-Assistant Card
         expandedCard = buildExpandedAssistantCard()
         expandedCard.visibility = View.GONE
 
@@ -287,15 +300,15 @@ class OverlayHudService : Service() {
 
     private fun buildExpandedAssistantCard(): LinearLayout {
         val cardBg = GradientDrawable().apply {
-            setColor(Color.parseColor("#F2141724"))
+            setColor(Color.parseColor("#F5131724"))
             cornerRadius = dp(24).toFloat()
-            setStroke(dp(1), Color.parseColor("#38FFFFFF"))
+            setStroke(dp(1), Color.parseColor("#3DFFFFFF"))
         }
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = FrameLayout.LayoutParams(dp(292), FrameLayout.LayoutParams.WRAP_CONTENT)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = FrameLayout.LayoutParams(dp(308), FrameLayout.LayoutParams.WRAP_CONTENT)
+            setPadding(dp(14), dp(12), dp(14), dp(14))
             background = cardBg
             elevation = dp(10).toFloat()
         }
@@ -318,23 +331,30 @@ class OverlayHudService : Service() {
             text = "Tayyor"
             setTextColor(Color.parseColor("#A5B4FC"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setPadding(dp(8), dp(2), dp(8), dp(2))
+            setPadding(dp(6), dp(2), dp(6), dp(2))
         }
 
+        val typeToggleBtn = makeHeaderIconButton("⌨") {
+            setTextInputMode(!isTextInputOpen)
+        }
         val openAppBtn = makeHeaderIconButton("↗") {
+            setTextInputMode(false)
             openMainApp()
         }
         val minimizeBtn = makeHeaderIconButton("—") {
+            setTextInputMode(false)
             setExpandedState(false)
             snapToNearestEdge()
         }
         val closeBtn = makeHeaderIconButton("✕") {
             isPinnedInApp = false
+            setTextInputMode(false)
             stopSelf()
         }
 
         headerRow.addView(titleView)
         headerRow.addView(headerBadgeText)
+        headerRow.addView(typeToggleBtn)
         headerRow.addView(openAppBtn)
         headerRow.addView(minimizeBtn)
         headerRow.addView(closeBtn)
@@ -352,39 +372,102 @@ class OverlayHudService : Service() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, dp(10), 0, dp(12))
+            setPadding(0, dp(8), 0, dp(10))
         }
 
-        // Action buttons row: [Voice Mic]  [STOP]
+        // Quick 1-tap shortcut chips row
+        val chipScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        quickChipsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        chipScroll.addView(quickChipsContainer)
+        rebuildQuickChips()
+
+        // Optional expandable text command row (only grabs focus when user opens it)
+        textInputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+        }
+
+        overlayEditText = EditText(this).apply {
+            hint = if (settingsRepo.settings.value.language == "uz") "Buyruq yoki savol..." else "Command or chat..."
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#242B3D"))
+                cornerRadius = dp(16).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6)
+            }
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEND) {
+                    submitOverlayTextCommand()
+                    true
+                } else false
+            }
+        }
+
+        val sendTextBtn = buildPillButton("➤", "#4F46E5") {
+            submitOverlayTextCommand()
+        }.apply {
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+        }
+
+        textInputRow.addView(overlayEditText)
+        textInputRow.addView(sendTextBtn)
+
+        // Action buttons row: [Voice Mic] [Live] [STOP]
         val controlsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        micActionBtn = buildPillButton(
-            label = "🎙 Ovoz",
-            bgColor = "#4F46E5"
-        ) {
+        micActionBtn = buildPillButton("🎙 Ovoz", "#4F46E5") {
             triggerVoiceFromOverlay()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(8)
+                marginEnd = dp(6)
             }
         }
 
-        stopActionBtn = buildPillButton(
-            label = "⏹ " + getString(R.string.btn_emergency_stop),
-            bgColor = "#DC2626"
-        ) {
+        liveActionBtn = buildPillButton("✨ Live", "#0F766E") {
+            triggerLiveFromOverlay()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6)
+            }
+        }
+
+        stopActionBtn = buildPillButton("⏹ " + getString(R.string.btn_emergency_stop), "#DC2626") {
             onEmergencyStop?.invoke()
             orchestrator.stop()
-            voiceManager.cancelListening()
             safetyGuardrail.resolve(false)
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f)
         }
 
         controlsRow.addView(micActionBtn)
+        controlsRow.addView(liveActionBtn)
         controlsRow.addView(stopActionBtn)
 
         // Safety confirmation box
@@ -436,9 +519,84 @@ class OverlayHudService : Service() {
 
         card.addView(headerRow)
         card.addView(statusBodyText)
+        card.addView(chipScroll)
+        card.addView(textInputRow)
         card.addView(controlsRow)
         card.addView(confirmContainer)
         return card
+    }
+
+    private fun rebuildQuickChips() {
+        if (!::quickChipsContainer.isInitialized) return
+        quickChipsContainer.removeAllViews()
+        val cfg = settingsRepo.settings.value
+        val isUz = cfg.language == "uz"
+        val items = if (cfg.quickCommands.isNotEmpty()) {
+            cfg.quickCommands.take(4)
+        } else if (isUz) {
+            listOf("Chiroqni yoq", "Wi-Fi sozlamalari", "Telegramni och")
+        } else {
+            listOf("Turn on flashlight", "Wi-Fi settings", "Open Telegram")
+        }
+
+        items.forEach { cmd ->
+            val chip = TextView(this).apply {
+                text = cmd
+                setTextColor(Color.parseColor("#E0E7FF"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#2A324B"))
+                    cornerRadius = dp(14).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginEnd = dp(6)
+                }
+                setOnClickListener {
+                    setTextInputMode(false)
+                    setExpandedState(false)
+                    snapToNearestEdge()
+                    orchestrator.startTask(cmd)
+                }
+            }
+            quickChipsContainer.addView(chip)
+        }
+    }
+
+    private fun submitOverlayTextCommand() {
+        val text = overlayEditText.text?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) return
+        overlayEditText.setText("")
+        setTextInputMode(false)
+        setExpandedState(false)
+        snapToNearestEdge()
+        orchestrator.startTask(text)
+    }
+
+    private fun setTextInputMode(open: Boolean) {
+        isTextInputOpen = open
+        if (!::textInputRow.isInitialized) return
+        textInputRow.visibility = if (open) View.VISIBLE else View.GONE
+        val params = windowParams ?: return
+        if (open) {
+            params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+            runCatching { rootContainer?.let { windowManager.updateViewLayout(it, params) } }
+            overlayEditText.requestFocus()
+            runCatching {
+                val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showSoftInput(overlayEditText, InputMethodManager.SHOW_IMPLICIT)
+            }
+        } else {
+            runCatching {
+                val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.hideSoftInputFromWindow(overlayEditText.windowToken, 0)
+            }
+            params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            runCatching { rootContainer?.let { windowManager.updateViewLayout(it, params) } }
+        }
     }
 
     private fun makeHeaderIconButton(symbol: String, onClick: () -> Unit): TextView {
@@ -447,7 +605,7 @@ class OverlayHudService : Service() {
             setTextColor(Color.parseColor("#CBD5E1"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             gravity = Gravity.CENTER
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setPadding(dp(7), dp(4), dp(7), dp(4))
             setOnClickListener { onClick() }
         }
     }
@@ -456,10 +614,10 @@ class OverlayHudService : Service() {
         return TextView(this).apply {
             text = label
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(10), dp(9), dp(10), dp(9))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor(bgColor))
                 cornerRadius = dp(18).toFloat()
@@ -476,11 +634,15 @@ class OverlayHudService : Service() {
             openMainApp(requestMic = true)
             return
         }
+        if (orchestrator.isLiveMode.value) {
+            orchestrator.interruptAndListenInLiveMode()
+            return
+        }
         voiceManager.toggleListening(
             langCode = cfg.language,
             onResult = { spoken ->
                 statusFlow.value = "🎙 \"$spoken\""
-                // Collapse back to sleek corner orb while executing so it never blocks target apps!
+                setTextInputMode(false)
                 setExpandedState(false)
                 snapToNearestEdge()
                 orchestrator.startTask(spoken)
@@ -489,6 +651,22 @@ class OverlayHudService : Service() {
                 statusFlow.value = err
             }
         )
+    }
+
+    private fun triggerLiveFromOverlay() {
+        val cfg = settingsRepo.settings.value
+        val isUz = cfg.language == "uz"
+        if (!voiceManager.hasMicPermission()) {
+            statusFlow.value = if (isUz) "Mikrofon ruxsati kerak..." else "Mic permission needed..."
+            openMainApp(requestMic = true)
+            return
+        }
+        orchestrator.toggleLiveMode()
+        if (orchestrator.isLiveMode.value) {
+            setTextInputMode(false)
+            setExpandedState(false)
+            snapToNearestEdge()
+        }
     }
 
     private fun openMainApp(requestMic: Boolean = false) {
@@ -501,35 +679,86 @@ class OverlayHudService : Service() {
 
     private fun observeAgentAndVoiceState() {
         scope.launch {
+            settingsRepo.settings.collect {
+                rebuildQuickChips()
+            }
+        }
+
+        scope.launch {
             combine(
                 statusFlow,
                 orchestrator.isRunning,
                 orchestrator.currentStep,
-                voiceManager.isListening,
-                voiceManager.partialText
-            ) { status, running, step, listening, partial ->
-                OverlayUiSnapshot(status, running, step, listening, partial)
+                orchestrator.isLiveMode,
+                combine(
+                    voiceManager.isListening,
+                    voiceManager.isTranscribing,
+                    voiceManager.isSpeaking,
+                    voiceManager.partialText
+                ) { listening, transcribing, speaking, partial ->
+                    VoiceSnapshot(listening, transcribing, speaking, partial)
+                }
+            ) { status, running, step, live, voice ->
+                OverlayUiSnapshot(
+                    status = status,
+                    running = running,
+                    step = step,
+                    liveMode = live,
+                    listening = voice.listening,
+                    transcribing = voice.transcribing,
+                    speaking = voice.speaking,
+                    partial = voice.partial
+                )
             }.collect { snap ->
                 val cfg = settingsRepo.settings.value
                 val isUz = cfg.language == "uz"
-
                 if (!::orbIconText.isInitialized) return@collect
 
+                (liveActionBtn.background as? GradientDrawable)?.setColor(
+                    Color.parseColor(if (snap.liveMode) "#059669" else "#0F766E")
+                )
+                liveActionBtn.text = if (snap.liveMode) {
+                    if (isUz) "● Live ON" else "● Live ON"
+                } else {
+                    "✨ Live"
+                }
+
                 when {
+                    snap.transcribing -> {
+                        orbBackground.colors = intArrayOf(
+                            Color.parseColor("#0284C7"),
+                            Color.parseColor("#7C3AED")
+                        )
+                        orbIconText.text = "⋯"
+                        orbIconText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                        headerBadgeText.text = if (isUz) "Matnga..." else "STT..."
+                        statusBodyText.text = if (isUz) "AI ovozni matnga aylantirmoqda..." else "Transcribing speech..."
+                    }
                     snap.listening -> {
                         orbBackground.colors = intArrayOf(
                             Color.parseColor("#06B6D4"),
                             Color.parseColor("#10B981")
                         )
-                        orbIconText.text = "🎙"
+                        orbIconText.text = if (snap.liveMode) "✨" else "🎙"
                         orbIconText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-                        headerBadgeText.text = if (isUz) "Tinglanmoqda..." else "Listening..."
+                        headerBadgeText.text = if (snap.liveMode) "LIVE" else (if (isUz) "Tinglash" else "Listen")
                         micActionBtn.text = if (isUz) "⏹ Tugatish" else "⏹ Finish"
                         statusBodyText.text = if (snap.partial.isNotBlank()) {
                             "🎙 ${snap.partial}"
                         } else {
-                            if (isUz) "🎙 Gapiring, eshityapman..." else "🎙 Speak your command..."
+                            if (isUz) "🎙 Gapiring, eshityapman..." else "🎙 Speak now..."
                         }
+                    }
+                    snap.speaking && snap.liveMode -> {
+                        orbBackground.colors = intArrayOf(
+                            Color.parseColor("#8B5CF6"),
+                            Color.parseColor("#EC4899")
+                        )
+                        orbIconText.text = "🔊"
+                        orbIconText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                        headerBadgeText.text = "LIVE 🔊"
+                        micActionBtn.text = if (isUz) "🎙 Bo'lish" else "🎙 Interrupt"
+                        statusBodyText.text = snap.status
                     }
                     snap.running -> {
                         orbBackground.colors = intArrayOf(
@@ -544,6 +773,18 @@ class OverlayHudService : Service() {
                         micActionBtn.text = if (isUz) "🎙 Ovoz" else "🎙 Voice"
                         statusBodyText.text = snap.status
                     }
+                    snap.liveMode -> {
+                        orbBackground.colors = intArrayOf(
+                            Color.parseColor("#06B6D4"),
+                            Color.parseColor("#4F46E5"),
+                            Color.parseColor("#10B981")
+                        )
+                        orbIconText.text = "✨"
+                        orbIconText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                        headerBadgeText.text = "LIVE"
+                        micActionBtn.text = if (isUz) "🎙 Ovoz" else "🎙 Voice"
+                        statusBodyText.text = snap.status
+                    }
                     else -> {
                         orbBackground.colors = intArrayOf(
                             Color.parseColor("#4F46E5"),
@@ -555,15 +796,15 @@ class OverlayHudService : Service() {
                         headerBadgeText.text = if (isUz) "Tayyor" else "Ready"
                         micActionBtn.text = if (isUz) "🎙 Ovoz" else "🎙 Voice"
                         val idleHint = if (isUz) {
-                            "Tayyor • Ovozli buyruq uchun 🎙 bosing"
+                            "Tayyor • 🎙 ovoz yoki ✨ Live bosing"
                         } else {
-                            "Ready • Tap 🎙 for voice command"
+                            "Ready • Tap 🎙 voice or ✨ Live"
                         }
                         statusBodyText.text = if (snap.status == "Idle" || snap.status.isBlank()) idleHint else snap.status
                     }
                 }
 
-                stopActionBtn.alpha = if (snap.running || snap.listening) 1.0f else 0.65f
+                stopActionBtn.alpha = if (snap.running || snap.listening || snap.liveMode) 1.0f else 0.65f
                 updateNotificationText(statusBodyText.text.toString())
                 updateOverlayVisibility()
             }
@@ -608,8 +849,8 @@ class OverlayHudService : Service() {
         if (expanded) {
             collapsedOrb.visibility = View.GONE
             expandedCard.visibility = View.VISIBLE
-            val cardWidth = dp(292)
-            params.x = params.x.coerceIn(dp(12), (screenWidth - cardWidth - dp(12)).coerceAtLeast(dp(12)))
+            val cardWidth = dp(308)
+            params.x = params.x.coerceIn(dp(10), (screenWidth - cardWidth - dp(10)).coerceAtLeast(dp(10)))
         } else {
             expandedCard.visibility = View.GONE
             collapsedOrb.visibility = View.VISIBLE
@@ -622,6 +863,7 @@ class OverlayHudService : Service() {
         val mustBeVisible = !isAppInForeground ||
             isPinnedInApp ||
             orchestrator.isRunning.value ||
+            orchestrator.isLiveMode.value ||
             safetyGuardrail.pendingConfirmation.value != null
         root.visibility = if (mustBeVisible) View.VISIBLE else View.GONE
     }
@@ -734,11 +976,21 @@ class OverlayHudService : Service() {
         rootContainer = null
     }
 
+    private data class VoiceSnapshot(
+        val listening: Boolean,
+        val transcribing: Boolean,
+        val speaking: Boolean,
+        val partial: String
+    )
+
     private data class OverlayUiSnapshot(
         val status: String,
         val running: Boolean,
         val step: Int,
+        val liveMode: Boolean,
         val listening: Boolean,
+        val transcribing: Boolean,
+        val speaking: Boolean,
         val partial: String
     )
 

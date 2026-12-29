@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
@@ -113,6 +114,7 @@ fun ChatHomeScreen(
     val isUz = settings.language == "uz"
 
     val isRunning by vm.isRunning.collectAsState()
+    val isLiveMode by vm.isLiveMode.collectAsState()
     val currentStep by vm.currentStep.collectAsState()
     val statusMessage by vm.statusMessage.collectAsState()
     val trace by vm.trace.collectAsState()
@@ -120,6 +122,7 @@ fun ChatHomeScreen(
     val pendingConfirmation by vm.pendingConfirmation.collectAsState()
 
     val isListening by vm.voiceManager.isListening.collectAsState()
+    val isTranscribing by vm.voiceManager.isTranscribing.collectAsState()
     val partialSpeech by vm.voiceManager.partialText.collectAsState()
     val audioLevel by vm.voiceManager.audioLevel.collectAsState()
     val voiceError by vm.voiceManager.voiceError.collectAsState()
@@ -130,6 +133,7 @@ fun ChatHomeScreen(
 
     var input by rememberSaveable { mutableStateOf("") }
     var micPermissionDeniedBanner by remember { mutableStateOf(false) }
+    var pendingLiveStartAfterPermission by remember { mutableStateOf(false) }
     var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -147,8 +151,9 @@ fun ChatHomeScreen(
     }
 
     val listState = rememberLazyListState()
+    val hasActionTrace = trace.any { it.action != "chat" }
     LaunchedEffect(conversation.size, trace.size, isRunning) {
-        val totalItems = conversation.size + (if (trace.isNotEmpty() || isRunning) 1 else 0)
+        val totalItems = conversation.size + (if (hasActionTrace || isRunning) 1 else 0)
         if (totalItems > 0) {
             listState.animateScrollToItem(totalItems - 1)
         }
@@ -197,8 +202,14 @@ fun ChatHomeScreen(
         if (granted) {
             micPermissionDeniedBanner = false
             vm.voiceManager.clearError()
-            startVoiceCapture()
+            if (pendingLiveStartAfterPermission) {
+                pendingLiveStartAfterPermission = false
+                vm.toggleLiveMode()
+            } else {
+                startVoiceCapture()
+            }
         } else {
+            pendingLiveStartAfterPermission = false
             micPermissionDeniedBanner = true
         }
     }
@@ -266,16 +277,16 @@ fun ChatHomeScreen(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
-                val subtitle = if (isRunning) {
-                    statusMessage
-                } else {
-                    if (isUz) "v2.1 • Maks ${settings.maxSteps} qadam"
-                    else "v2.1 • Max ${settings.maxSteps} steps"
+                val subtitle = when {
+                    isLiveMode -> if (isUz) "✨ Live suhbat faol" else "✨ Live voice active"
+                    isRunning -> statusMessage
+                    else -> if (isUz) "v2.2 • Chat & Agent (${settings.maxSteps} step)"
+                    else "v2.2 • Chat & Agent (${settings.maxSteps} step)"
                 }
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isRunning || isLiveMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -377,7 +388,7 @@ fun ChatHomeScreen(
 
         Spacer(Modifier.height(6.dp))
 
-        if (conversation.isEmpty() && trace.isEmpty() && !isRunning) {
+        if (conversation.isEmpty() && !hasActionTrace && !isRunning) {
             EmptyAssistantWelcome(
                 isUz = isUz,
                 customCommands = settings.quickCommands,
@@ -418,7 +429,7 @@ fun ChatHomeScreen(
                     )
                 }
 
-                if (isRunning || trace.isNotEmpty()) {
+                if (isRunning || hasActionTrace) {
                     item(key = "live_execution_trace") {
                         LiveExecutionTraceCard(
                             isUz = isUz,
@@ -426,8 +437,57 @@ fun ChatHomeScreen(
                             currentStep = currentStep,
                             maxSteps = settings.maxSteps,
                             statusMessage = statusMessage,
-                            trace = trace
+                            trace = trace.filter { it.action != "chat" }
                         )
+                    }
+                }
+            }
+        }
+
+        if (isLiveMode) {
+            ElevatedCard(
+                colors = CardDefaults.elevatedCardColors(
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .testTag("live_mode_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.GraphicEq,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = if (isUz) "Gemini Live rejimi faol" else "Live Voice Mode Active",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = when {
+                                isTranscribing -> if (isUz) "AI matnga aylantirmoqda..." else "Transcribing..."
+                                isListening -> if (isUz) "Gapiring, eshityapman..." else "Listening..."
+                                isSpeaking -> if (isUz) "Javob o'qilmoqda (bo'lish uchun bosing)" else "Speaking (tap to interrupt)"
+                                isRunning -> statusMessage
+                                else -> if (isUz) "Suhbat davom etmoqda..." else "Hands-free conversation..."
+                            },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (isSpeaking) {
+                        TextButton(onClick = { vm.interruptAndListenInLiveMode() }) {
+                            Text(if (isUz) "Gapirish" else "Speak")
+                        }
+                    }
+                    TextButton(onClick = { vm.stopLiveMode() }) {
+                        Text(if (isUz) "Tugatish" else "End", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -489,7 +549,7 @@ fun ChatHomeScreen(
             }
         }
 
-        if (isListening) {
+        if (isListening || isTranscribing) {
             ElevatedCard(
                 colors = CardDefaults.elevatedCardColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -500,21 +560,30 @@ fun ChatHomeScreen(
             ) {
                 Column(Modifier.padding(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.Mic,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                        if (isTranscribing) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(
+                                Icons.Default.Mic,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (isUz) "Tinglanmoqda (${settings.language.uppercase()})... Gapiring"
-                            else "Listening (${settings.language.uppercase()})... Speak now",
+                            text = when {
+                                isTranscribing -> if (isUz) "Cloud AI ovozni matnga aylantirmoqda..." else "Cloud AI transcribing audio..."
+                                else -> if (isUz) "Tinglanmoqda (${settings.language.uppercase()})... Gapiring"
+                                else "Listening (${settings.language.uppercase()})... Speak now"
+                            },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = { vm.voiceManager.stopListening() }) {
-                            Text(if (isUz) "Tayyor" else "Done")
+                        if (isListening) {
+                            TextButton(onClick = { vm.voiceManager.stopListening() }) {
+                                Text(if (isUz) "Tayyor" else "Done")
+                            }
                         }
                         IconButton(
                             onClick = { vm.voiceManager.cancelListening() },
@@ -523,14 +592,24 @@ fun ChatHomeScreen(
                             Icon(Icons.Default.Close, contentDescription = "Cancel", modifier = Modifier.size(18.dp))
                         }
                     }
-                    LinearProgressIndicator(
-                        progress = { audioLevel.coerceIn(0.08f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp)
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                    )
+                    if (isListening) {
+                        LinearProgressIndicator(
+                            progress = { audioLevel.coerceIn(0.08f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                    }
                     if (partialSpeech.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))
                         Text(
@@ -551,7 +630,7 @@ fun ChatHomeScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedTextField(
@@ -562,8 +641,8 @@ fun ChatHomeScreen(
                         .testTag("command_input"),
                     placeholder = {
                         Text(
-                            if (isUz) "Buyruq yozing yoki 🎙 bosing..."
-                            else "Type command or tap 🎙...",
+                            if (isUz) "Suhbatlashing yoki buyruq bering..."
+                            else "Chat or give a command...",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -585,18 +664,19 @@ fun ChatHomeScreen(
                     )
                 )
 
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(5.dp))
 
                 FilledIconButton(
                     onClick = {
                         if (vm.voiceManager.hasMicPermission()) {
                             startVoiceCapture()
                         } else {
+                            pendingLiveStartAfterPermission = false
                             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     },
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(42.dp)
                         .testTag("mic_button"),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = if (isListening) MaterialTheme.colorScheme.error
@@ -607,21 +687,55 @@ fun ChatHomeScreen(
                 ) {
                     Icon(
                         imageVector = if (isListening) Icons.Default.MicOff else Icons.Default.Mic,
-                        contentDescription = if (isUz) "Ovozli buyruq" else "Voice input"
+                        contentDescription = if (isUz) "Ovozli buyruq" else "Voice input",
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(5.dp))
+
+                // Gemini Live Continuous Voice Mode button
+                FilledIconButton(
+                    onClick = {
+                        if (vm.voiceManager.hasMicPermission()) {
+                            if (settings.floatingBubbleEnabled && Settings.canDrawOverlays(context)) {
+                                OverlayHudService.sendAction(context, OverlayHudService.ACTION_SHOW_BUBBLE)
+                            }
+                            vm.toggleLiveMode()
+                        } else {
+                            pendingLiveStartAfterPermission = true
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    modifier = Modifier
+                        .size(42.dp)
+                        .testTag("live_mode_button"),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = if (isLiveMode) Color(0xFF059669)
+                        else MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = if (isLiveMode) Color.White
+                        else MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.GraphicEq,
+                        contentDescription = if (isUz) "Live ovozli suhbat" else "Live voice mode",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Spacer(Modifier.width(5.dp))
 
                 if (isRunning) {
                     Button(
                         onClick = { vm.stopAgent() },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                         shape = RoundedCornerShape(20.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier.testTag("stop_button")
                     ) {
                         Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(3.dp))
                         Text("STOP")
                     }
                 } else {
@@ -638,12 +752,13 @@ fun ChatHomeScreen(
                         },
                         enabled = input.isNotBlank(),
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(42.dp)
                             .testTag("send_button")
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.Send,
-                            contentDescription = if (isUz) "Yuborish" else "Run"
+                            contentDescription = if (isUz) "Yuborish" else "Run",
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }

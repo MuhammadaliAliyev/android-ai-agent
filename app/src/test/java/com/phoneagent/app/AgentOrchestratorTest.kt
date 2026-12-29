@@ -151,7 +151,7 @@ class AgentOrchestratorTest {
         val result = orchestrator.runTask("Chiroqni yoq", prior)
 
         assertEquals("Bajarildi!", result)
-        assertTrue(capturedPrompt.contains("Previous Conversation Context:"))
+        assertTrue(capturedPrompt.contains("Previous Conversation:"))
         assertTrue(capturedPrompt.contains("Telegramni och"))
         verify(exactly = 1) { mockAccessibility.pressEnter(5) }
         verify(exactly = 1) { mockSystemActions.toggleFlashlight(true) }
