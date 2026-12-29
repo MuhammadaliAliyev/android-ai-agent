@@ -53,6 +53,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.phoneagent.app.data.CloudProviderType
+import com.phoneagent.app.data.StorageHygieneManager
 import com.phoneagent.app.data.SttEngine
 import com.phoneagent.app.data.ThemeMode
 import com.phoneagent.app.data.TtsEngine
@@ -109,6 +111,9 @@ fun SettingsScreen(vm: MainViewModel) {
     var showAdvancedTiming by rememberSaveable { mutableStateOf(false) }
     var showProtectedAppsList by rememberSaveable { mutableStateOf(false) }
     var showLocalSlmSection by rememberSaveable { mutableStateOf(false) }
+    var selectedCategory by rememberSaveable { mutableIntStateOf(0) }
+    var storageSummary by remember { mutableStateOf(StorageHygieneManager.inspectStorage(context)) }
+    var cleanupFeedback by remember { mutableStateOf<String?>(null) }
 
     val (usedRamMb, totalRamMb) = remember(isLocalLoaded) { vm.getMemorySummaryMb() }
 
@@ -142,12 +147,47 @@ fun SettingsScreen(vm: MainViewModel) {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            text = if (isUz) "Sozlamalar va AI Boshqaruvi" else "Settings & AI Controls",
+            text = if (isUz) "Sozlamalar" else "Settings",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
         )
 
-        // SECTION 1: VISION (SET-OF-MARK) & AGENT EXECUTION CONTROLS
+        // Organized Settings Category Bar (v4.1)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(
+                selected = selectedCategory == 0,
+                onClick = { selectedCategory = 0 },
+                label = { Text(if (isUz) "🤖 AI & API" else "🤖 AI & API") },
+                modifier = Modifier.testTag("settings_tab_ai")
+            )
+            FilterChip(
+                selected = selectedCategory == 1,
+                onClick = { selectedCategory = 1 },
+                label = { Text(if (isUz) "🎙 Ovoz & UI" else "🎙 Voice & UI") },
+                modifier = Modifier.testTag("settings_tab_voice")
+            )
+            FilterChip(
+                selected = selectedCategory == 2,
+                onClick = { selectedCategory = 2 },
+                label = { Text(if (isUz) "🛡 Xavfsizlik" else "🛡 Privacy") },
+                modifier = Modifier.testTag("settings_tab_privacy")
+            )
+            FilterChip(
+                selected = selectedCategory == 3,
+                onClick = {
+                    selectedCategory = 3
+                    storageSummary = StorageHygieneManager.inspectStorage(context)
+                },
+                label = { Text(if (isUz) "🧹 Xotira" else "🧹 Storage") },
+                modifier = Modifier.testTag("settings_tab_storage")
+            )
+        }
+
+        // SECTION 1: VISION (SET-OF-MARK) & AGENT EXECUTION CONTROLS (Tab 0)
+        if (selectedCategory == 0) {
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -318,8 +358,10 @@ fun SettingsScreen(vm: MainViewModel) {
                 }
             }
         }
+        }
 
-        // SECTION 2: APPEARANCE, LANGUAGE, FLOATING BUBBLE & VOICE
+        // SECTION 2: APPEARANCE, LANGUAGE, FLOATING BUBBLE & VOICE (Tab 1)
+        if (selectedCategory == 1) {
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -522,6 +564,31 @@ fun SettingsScreen(vm: MainViewModel) {
                     }
                 }
 
+                val ttsSpeedFmt = String.format(Locale.US, "%.2fx", settings.ttsSpeed)
+                Text(
+                    text = if (isUz) "Ovoz tezligi (TTS Speed): $ttsSpeedFmt" else "Speech Speed (TTS): $ttsSpeedFmt",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Slider(
+                    value = settings.ttsSpeed,
+                    onValueChange = { v ->
+                        val rounded = (v * 20f).roundToInt() / 20f
+                        vm.updateSettings { it.copy(ttsSpeed = rounded) }
+                    },
+                    valueRange = 0.75f..1.50f
+                )
+
+                SettingSwitchRow(
+                    title = if (isUz) "Silkitib uyg'otish (Shake-to-Ask)" else "Shake-to-Ask (Live Voice)",
+                    subtitle = if (isUz) "Ilova ochiq paytida telefonni silkitib ovozli Live rejimni yoqish"
+                    else "Shake phone while app is open to toggle Live voice mode",
+                    checked = settings.shakeToAskEnabled,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(shakeToAskEnabled = checked) }
+                    },
+                    switchTag = "shake_to_ask_switch"
+                )
+
                 HorizontalDivider()
 
                 SettingSwitchRow(
@@ -569,8 +636,10 @@ fun SettingsScreen(vm: MainViewModel) {
                 }
             }
         }
+        }
 
-        // SECTION 3: CLOUD AI & LOCAL SLM
+        // SECTION 3: CLOUD AI & LOCAL SLM (Tab 0)
+        if (selectedCategory == 0) {
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -911,8 +980,10 @@ fun SettingsScreen(vm: MainViewModel) {
                 }
             }
         }
+        }
 
-        // SECTION 4: PRIVACY & BANKING SHIELD
+        // SECTION 4: PRIVACY & BANKING SHIELD (Tab 2)
+        if (selectedCategory == 2) {
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1030,8 +1101,86 @@ fun SettingsScreen(vm: MainViewModel) {
                 }
             }
         }
+        }
 
-        // SECTION 5: API USAGE STATS (v3.8)
+        // SECTION 5: STORAGE HYGIENE & API USAGE STATS (Tab 3)
+        if (selectedCategory == 3) {
+        ElevatedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (isUz) "Ilova Xotirasi Nazorati (Auto-Clean)" else "App Storage Hygiene (Auto-Clean)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Text(
+                    text = if (isUz) {
+                        "Ma'lumotlar cheksiz ko'paymasligi uchun avtomatik cheklov faol: " +
+                            "maks. ${StorageHygieneManager.DEFAULT_MAX_STORED_MESSAGES} chat, " +
+                            "${StorageHygieneManager.DEFAULT_MAX_STORED_LOGS} log, " +
+                            "va 10 MB TTS audio kesh."
+                    } else {
+                        "Automatic caps prevent unbounded growth: " +
+                            "max ${StorageHygieneManager.DEFAULT_MAX_STORED_MESSAGES} messages, " +
+                            "${StorageHygieneManager.DEFAULT_MAX_STORED_LOGS} logs, " +
+                            "and 10 MB LRU TTS audio cache."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Text(
+                    text = if (isUz) {
+                        "Ma'lumotlar bazasi: ${StorageHygieneManager.formatBytes(storageSummary.dbBytes)} • " +
+                            "TTS kesh (${storageSummary.ttsCacheFiles} fayl): ${StorageHygieneManager.formatBytes(storageSummary.totalCacheBytes)} • " +
+                            "Oflayn modellar: ${StorageHygieneManager.formatBytes(storageSummary.localModelsBytes)}"
+                    } else {
+                        "Database: ${StorageHygieneManager.formatBytes(storageSummary.dbBytes)} • " +
+                            "TTS cache (${storageSummary.ttsCacheFiles} files): ${StorageHygieneManager.formatBytes(storageSummary.totalCacheBytes)} • " +
+                            "Local models: ${StorageHygieneManager.formatBytes(storageSummary.localModelsBytes)}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        onClick = {
+                            val freed = StorageHygieneManager.clearAllCaches(context)
+                            storageSummary = StorageHygieneManager.inspectStorage(context)
+                            cleanupFeedback = if (isUz) {
+                                "✓ Kesh tozalandi (${StorageHygieneManager.formatBytes(freed)} bo'shatildi)"
+                            } else {
+                                "✓ Cache cleared (${StorageHygieneManager.formatBytes(freed)} freed)"
+                            }
+                        },
+                        modifier = Modifier.testTag("clear_cache_button")
+                    ) {
+                        Text(if (isUz) "Keshni tozalash" else "Clear Cache")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            vm.clearLogs()
+                            storageSummary = StorageHygieneManager.inspectStorage(context)
+                            cleanupFeedback = if (isUz) "✓ Barcha harakat loglari tozalandi"
+                            else "✓ Action logs cleared"
+                        },
+                        modifier = Modifier.testTag("clear_logs_storage_button")
+                    ) {
+                        Text(if (isUz) "Loglarni tozalash" else "Clear Logs")
+                    }
+                }
+
+                cleanupFeedback?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF16A34A)
+                    )
+                }
+            }
+        }
+
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -1075,9 +1224,10 @@ fun SettingsScreen(vm: MainViewModel) {
                 )
             }
         }
+        }
 
         Text(
-            text = "PhoneAgent AI v4.0.0",
+            text = "PhoneAgent AI v4.1.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)

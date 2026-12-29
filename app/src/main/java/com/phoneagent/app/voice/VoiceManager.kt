@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
@@ -17,6 +19,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.ContextCompat
 import com.phoneagent.app.data.SettingsRepository
+import com.phoneagent.app.data.StorageHygieneManager
 import com.phoneagent.app.data.SttEngine
 import com.phoneagent.app.data.TtsEngine
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -48,7 +51,7 @@ class VoiceManager @Inject constructor(
     private var currentTtsOnDone: (() -> Unit)? = null
     private var cloudTtsJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
-    private var currentTempAudioFile: File? = null
+    private var activeAudioFocusRequest: AudioFocusRequest? = null
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var latestPartialTranscript: String = ""
@@ -87,6 +90,7 @@ class VoiceManager @Inject constructor(
                             }
 
                             override fun onDone(utteranceId: String?) {
+                                abandonSpeechAudioFocus()
                                 _isSpeaking.value = false
                                 val cb = currentTtsOnDone
                                 currentTtsOnDone = null
@@ -95,6 +99,7 @@ class VoiceManager @Inject constructor(
 
                             @Deprecated("Deprecated in Java")
                             override fun onError(utteranceId: String?) {
+                                abandonSpeechAudioFocus()
                                 _isSpeaking.value = false
                                 val cb = currentTtsOnDone
                                 currentTtsOnDone = null
@@ -104,6 +109,32 @@ class VoiceManager @Inject constructor(
                     }
                 }
             }
+        }
+    }
+
+    private fun requestSpeechAudioFocus() {
+        runCatching {
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            abandonSpeechAudioFocus()
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(attrs)
+                .setAcceptsDelayedFocusGain(false)
+                .build()
+            audioManager.requestAudioFocus(req)
+            activeAudioFocusRequest = req
+        }
+    }
+
+    private fun abandonSpeechAudioFocus() {
+        runCatching {
+            val req = activeAudioFocusRequest ?: return
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            audioManager.abandonAudioFocusRequest(req)
+            activeAudioFocusRequest = null
         }
     }
 
@@ -134,6 +165,7 @@ class VoiceManager @Inject constructor(
         } else {
             engine.language = Locale.US
         }
+        runCatching { engine.setSpeechRate(settingsRepo.settings.value.ttsSpeed) }
     }
 
     fun speak(
@@ -167,45 +199,65 @@ class VoiceManager @Inject constructor(
             _isSpeaking.value = true
 
             cloudTtsJob = voiceScope.launch {
+                val cfg = settingsRepo.settings.value
+                val cacheKey = StorageHygieneManager.buildTtsCacheKey(
+                    provider = cfg.cloudProvider.name,
+                    model = cfg.ttsModelName,
+                    voice = cfg.ttsVoiceName,
+                    speed = cfg.ttsSpeed,
+                    text = text
+                )
+                val cachedFile = withContext(Dispatchers.IO) {
+                    val dir = StorageHygieneManager.getTtsCacheDir(context)
+                    listOf("wav", "mp3", "ogg")
+                        .map { ext -> File(dir, "$cacheKey.$ext") }
+                        .firstOrNull { it.exists() && it.length() > 0L }
+                        ?.also { it.setLastModified(System.currentTimeMillis()) }
+                }
+
+                if (cachedFile != null) {
+                    playAudioFile(cachedFile, cfg.ttsSpeed, onDone)
+                    return@launch
+                }
+
                 val res = cloudTtsProvider.synthesize(text, langCode)
                 res.onSuccess { audio ->
-                    playSynthesizedAudio(audio, onDone)
+                    val savedFile = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val dir = StorageHygieneManager.getTtsCacheDir(context)
+                            val file = File(dir, "$cacheKey.${audio.extension}")
+                            file.writeBytes(audio.bytes)
+                            StorageHygieneManager.enforceTtsCacheBudget(dir)
+                            file
+                        }.getOrNull()
+                    }
+                    if (savedFile != null) {
+                        playAudioFile(savedFile, cfg.ttsSpeed, onDone)
+                    } else {
+                        _isSpeaking.value = false
+                        val cb = currentTtsOnDone
+                        currentTtsOnDone = null
+                        speakWithAndroidTts(text, langCode, cb)
+                    }
                 }.onFailure { err ->
                     _voiceError.value = err.message
                     val cb = currentTtsOnDone
                     currentTtsOnDone = null
                     _isSpeaking.value = false
-                    // Seamless fallback to Android native TTS so Live mode & voice replies keep working
                     speakWithAndroidTts(text, langCode, cb)
                 }
             }
         }
     }
 
-    private suspend fun playSynthesizedAudio(
-        audio: SynthesizedAudio,
+    private fun playAudioFile(
+        audioFile: File,
+        speed: Float,
         onDone: (() -> Unit)?
     ) {
-        val tempFile = withContext(Dispatchers.IO) {
-            runCatching {
-                val file = File(context.cacheDir, "cloud_tts_${System.currentTimeMillis()}.${audio.extension}")
-                file.writeBytes(audio.bytes)
-                file
-            }.getOrNull()
-        }
-
-        if (tempFile == null) {
-            _isSpeaking.value = false
-            val cb = currentTtsOnDone ?: onDone
-            currentTtsOnDone = null
-            cb?.let { runOnMain(it) }
-            return
-        }
-
         runOnMain {
             runCatching {
-                currentTempAudioFile?.delete()
-                currentTempAudioFile = tempFile
+                requestSpeechAudioFocus()
                 val player = MediaPlayer().apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
@@ -213,12 +265,11 @@ class VoiceManager @Inject constructor(
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
                     )
-                    setDataSource(tempFile.absolutePath)
+                    setDataSource(audioFile.absolutePath)
                     setOnCompletionListener { mp ->
                         runCatching { mp.release() }
                         if (mediaPlayer === mp) mediaPlayer = null
-                        currentTempAudioFile?.delete()
-                        currentTempAudioFile = null
+                        abandonSpeechAudioFocus()
                         _isSpeaking.value = false
                         val cb = currentTtsOnDone
                         currentTtsOnDone = null
@@ -227,8 +278,7 @@ class VoiceManager @Inject constructor(
                     setOnErrorListener { mp, _, _ ->
                         runCatching { mp.release() }
                         if (mediaPlayer === mp) mediaPlayer = null
-                        currentTempAudioFile?.delete()
-                        currentTempAudioFile = null
+                        abandonSpeechAudioFocus()
                         _isSpeaking.value = false
                         val cb = currentTtsOnDone
                         currentTtsOnDone = null
@@ -236,13 +286,16 @@ class VoiceManager @Inject constructor(
                         true
                     }
                     prepare()
+                    if (speed != 1.0f) {
+                        runCatching { playbackParams = playbackParams.setSpeed(speed) }
+                    }
                     start()
                 }
                 mediaPlayer = player
             }.onFailure {
-                tempFile.delete()
+                abandonSpeechAudioFocus()
                 _isSpeaking.value = false
-                val cb = currentTtsOnDone
+                val cb = currentTtsOnDone ?: onDone
                 currentTtsOnDone = null
                 cb?.let { runOnMain(it) }
             }
@@ -261,6 +314,7 @@ class VoiceManager @Inject constructor(
         runOnMain {
             runCatching {
                 stopCloudPlaybackInternal()
+                requestSpeechAudioFocus()
                 configureTtsLanguage(langCode)
                 currentTtsOnDone = onDone
                 _isSpeaking.value = true
@@ -271,12 +325,14 @@ class VoiceManager @Inject constructor(
                     "agent_tts_${System.currentTimeMillis()}"
                 )
                 if (res != TextToSpeech.SUCCESS) {
+                    abandonSpeechAudioFocus()
                     _isSpeaking.value = false
                     val cb = currentTtsOnDone
                     currentTtsOnDone = null
                     cb?.invoke()
                 }
             }.onFailure {
+                abandonSpeechAudioFocus()
                 _isSpeaking.value = false
                 val cb = currentTtsOnDone
                 currentTtsOnDone = null
@@ -295,8 +351,6 @@ class VoiceManager @Inject constructor(
             }
         }
         mediaPlayer = null
-        runCatching { currentTempAudioFile?.delete() }
-        currentTempAudioFile = null
     }
 
     fun stopSpeaking() {
@@ -304,6 +358,7 @@ class VoiceManager @Inject constructor(
             currentTtsOnDone = null
             stopCloudPlaybackInternal()
             runCatching { tts?.stop() }
+            abandonSpeechAudioFocus()
             _isSpeaking.value = false
         }
     }

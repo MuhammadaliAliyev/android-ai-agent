@@ -56,6 +56,7 @@ data class AgentSettings(
     val ttsEngine: TtsEngine = TtsEngine.ANDROID_NATIVE,
     val ttsModelName: String = "gemini-2.5-flash-preview-tts",
     val ttsVoiceName: String = "Kore",
+    val ttsSpeed: Float = 1.0f,
     val visionMode: VisionMode = VisionMode.AUTO_FALLBACK,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val apiKey: String = "",
@@ -82,6 +83,7 @@ data class AgentSettings(
     val protectedPackages: List<String> = SafetyGuardrail.DEFAULT_PROTECTED_PACKAGES.sorted(),
     val voiceOutputEnabled: Boolean = true,
     val autoSendVoice: Boolean = true,
+    val shakeToAskEnabled: Boolean = false,
     val floatingBubbleEnabled: Boolean = true,
     val bubbleOnlyDuringTasks: Boolean = true,
     val quickCommands: List<String> = emptyList()
@@ -92,6 +94,7 @@ data class AgentSettings(
         stepDelayMs = stepDelayMs.coerceIn(300, 3000),
         loopThreshold = loopThreshold.coerceIn(2, 6),
         temperature = temperature.coerceIn(0.0f, 1.0f),
+        ttsSpeed = ttsSpeed.coerceIn(0.75f, 1.50f),
         localMaxTokens = localMaxTokens.coerceIn(256, 2048),
         localIdleUnloadMinutes = localIdleUnloadMinutes.coerceIn(0, 30),
         sttModelName = sttModelName.trim().ifBlank { "whisper-large-v3-turbo" },
@@ -352,6 +355,7 @@ class SettingsRepository(
             }.getOrDefault(TtsEngine.ANDROID_NATIVE),
             ttsModelName = prefs.getString("tts_model_name", "gemini-2.5-flash-preview-tts") ?: "gemini-2.5-flash-preview-tts",
             ttsVoiceName = prefs.getString("tts_voice_name", "Kore") ?: "Kore",
+            ttsSpeed = prefs.getFloat("tts_speed", 1.0f),
             visionMode = runCatching {
                 VisionMode.valueOf(
                     prefs.getString("vision_mode", VisionMode.AUTO_FALLBACK.name) ?: VisionMode.AUTO_FALLBACK.name
@@ -397,6 +401,7 @@ class SettingsRepository(
             protectedPackages = parsedProtected,
             voiceOutputEnabled = prefs.getBoolean("voice_output", true),
             autoSendVoice = prefs.getBoolean("auto_send_voice", true),
+            shakeToAskEnabled = prefs.getBoolean("shake_to_ask", false),
             floatingBubbleEnabled = prefs.getBoolean("floating_bubble", true),
             bubbleOnlyDuringTasks = prefs.getBoolean("bubble_only_during_tasks", true),
             quickCommands = parsedQuick
@@ -413,6 +418,7 @@ class SettingsRepository(
             .putString("tts_engine", updated.ttsEngine.name)
             .putString("tts_model_name", updated.ttsModelName)
             .putString("tts_voice_name", updated.ttsVoiceName)
+            .putFloat("tts_speed", updated.ttsSpeed)
             .putString("vision_mode", updated.visionMode.name)
             .putString("theme_mode", updated.themeMode.name)
             .putString("api_key", updated.apiKey)
@@ -439,6 +445,7 @@ class SettingsRepository(
             .putString("protected_packages", json.encodeToString(updated.protectedPackages))
             .putBoolean("voice_output", updated.voiceOutputEnabled)
             .putBoolean("auto_send_voice", updated.autoSendVoice)
+            .putBoolean("shake_to_ask", updated.shakeToAskEnabled)
             .putBoolean("floating_bubble", updated.floatingBubbleEnabled)
             .putBoolean("bubble_only_during_tasks", updated.bubbleOnlyDuringTasks)
             .putString("quick_commands", json.encodeToString(updated.quickCommands))

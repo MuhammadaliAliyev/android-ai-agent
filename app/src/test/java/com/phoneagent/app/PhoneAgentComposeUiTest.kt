@@ -143,10 +143,16 @@ class PhoneAgentComposeUiTest {
         composeRule.onNodeWithTag("max_steps_minus").performClick()
         composeRule.onNodeWithTag("max_steps_value").assertTextEquals("14")
 
+        composeRule.onNodeWithTag("settings_tab_voice").performClick()
         composeRule.onNodeWithTag("theme_dark_chip").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("stt_android_chip").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("stt_cloud_chip").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_tab_privacy").performClick()
         composeRule.onNodeWithTag("redact_sensitive_switch").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("protect_banking_switch").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_tab_storage").performClick()
+        composeRule.onNodeWithTag("clear_cache_button").performScrollTo().assertIsDisplayed()
     }
 }

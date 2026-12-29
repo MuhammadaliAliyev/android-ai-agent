@@ -199,6 +199,45 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var lastShakeTimestampMs = 0L
+    private val shakeListener = object : android.hardware.SensorEventListener {
+        override fun onSensorChanged(event: android.hardware.SensorEvent?) {
+            val vals = event?.values ?: return
+            if (!vm.settings.value.shakeToAskEnabled) return
+            val gx = vals[0] / android.hardware.SensorManager.GRAVITY_EARTH
+            val gy = vals[1] / android.hardware.SensorManager.GRAVITY_EARTH
+            val gz = vals[2] / android.hardware.SensorManager.GRAVITY_EARTH
+            val gForce = kotlin.math.sqrt((gx * gx + gy * gy + gz * gz).toDouble())
+            val now = System.currentTimeMillis()
+            if (gForce >= 2.7 && (now - lastShakeTimestampMs) >= 2_500L) {
+                lastShakeTimestampMs = now
+                if (vm.voiceManager.hasMicPermission()) {
+                    vm.toggleLiveMode()
+                }
+            }
+        }
+
+        override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) = Unit
+    }
+
+    override fun onResume() {
+        super.onResume()
+        runCatching {
+            val sm = getSystemService(android.hardware.SensorManager::class.java)
+            val accel = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)
+            if (accel != null) {
+                sm.registerListener(shakeListener, accel, android.hardware.SensorManager.SENSOR_DELAY_UI)
+            }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        runCatching {
+            getSystemService(android.hardware.SensorManager::class.java)?.unregisterListener(shakeListener)
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) {
