@@ -98,6 +98,9 @@ fun SettingsScreen(vm: MainViewModel) {
     val availableModels by vm.availableModels.collectAsState()
     val modelsFetchStatus by vm.modelsFetchStatus.collectAsState()
     val usageStats by vm.usageStats.collectAsState()
+    val isCheckingUpdate by vm.isCheckingUpdate.collectAsState()
+    val updateCheckResult by vm.updateCheckResult.collectAsState()
+    val updateCheckError by vm.updateCheckError.collectAsState()
     val isLocalLoaded by vm.isLocalModelLoaded.collectAsState()
     val localTokPerSec by vm.localTokensPerSec.collectAsState()
 
@@ -114,8 +117,45 @@ fun SettingsScreen(vm: MainViewModel) {
     var selectedCategory by rememberSaveable { mutableIntStateOf(0) }
     var storageSummary by remember { mutableStateOf(StorageHygieneManager.inspectStorage(context)) }
     var cleanupFeedback by remember { mutableStateOf<String?>(null) }
+    var fullBackupFeedback by remember { mutableStateOf<String?>(null) }
 
     val (usedRamMb, totalRamMb) = remember(isLocalLoaded) { vm.getMemorySummaryMb() }
+
+    val fullBackupExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val payload = vm.exportFullBackupJson()
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(payload.toByteArray(Charsets.UTF_8))
+            } ?: error("Cannot open output stream")
+        }.onSuccess {
+            fullBackupFeedback = if (isUz) "✓ To'liq zaxira saqlandi (API kalitlarsiz xavfsiz)"
+            else "✓ Full backup exported (API keys excluded)"
+        }.onFailure { err ->
+            fullBackupFeedback = "✕ ${err.message}"
+        }
+    }
+
+    val fullBackupImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                ?: error("Cannot read backup file")
+        }.onSuccess { raw ->
+            vm.importFullBackupJson(raw) { res ->
+                fullBackupFeedback = res.fold(
+                    onSuccess = { it },
+                    onFailure = { "✕ ${it.message}" }
+                )
+            }
+        }.onFailure { err ->
+            fullBackupFeedback = "✕ ${err.message}"
+        }
+    }
 
     val modelFilePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -1017,6 +1057,19 @@ fun SettingsScreen(vm: MainViewModel) {
                     }
                 )
 
+                if (settings.safetyConfirmEnabled) {
+                    SettingSwitchRow(
+                        title = if (isUz) "Biometrik tasdiq (Barmoq izi / PIN)" else "Biometric Lock on Confirm",
+                        subtitle = if (isUz) "Muhim amallarni tasdiqlashda barmoq izi, FaceID yoki ekran kodi so'raladi"
+                        else "Require fingerprint, FaceID, or screen PIN before approving sensitive actions",
+                        checked = settings.biometricConfirmEnabled,
+                        onCheckedChange = { checked ->
+                            vm.updateSettings { it.copy(biometricConfirmEnabled = checked) }
+                        },
+                        switchTag = "biometric_confirm_switch"
+                    )
+                }
+
                 SettingSwitchRow(
                     title = if (isUz) "Bank va to'lov ilovalarini himoyalash" else "Protect Banking & Payment Apps",
                     subtitle = if (isUz) "Payme, Click, Uzum Bank kabi ilovalar ochiq bo'lsa agent ruxsatsiz ishlamaydi"
@@ -1224,10 +1277,121 @@ fun SettingsScreen(vm: MainViewModel) {
                 )
             }
         }
+
+        // Full Backup & Restore Card (v4.2)
+        ElevatedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (isUz) "To'liq Zaxira (Backup & Restore)" else "Full Backup & Restore",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (isUz) {
+                        "Barcha sozlamalar, shaxsiy xotira va makroslarni bitta JSON faylga saqlash yoki tiklash (API kalitlar xavfsizlik uchun eksport qilinmaydi)."
+                    } else {
+                        "Export or restore settings, personal memories, and macros in a single JSON file (API keys are never exported)."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        onClick = { fullBackupExportLauncher.launch("PhoneAgent-Backup.json") },
+                        modifier = Modifier.testTag("export_full_backup_button")
+                    ) {
+                        Text(if (isUz) "Zaxira yaratish" else "Export Backup")
+                    }
+                    OutlinedButton(
+                        onClick = { fullBackupImportLauncher.launch(arrayOf("application/json", "*/*")) },
+                        modifier = Modifier.testTag("import_full_backup_button")
+                    ) {
+                        Text(if (isUz) "Tiklash" else "Restore")
+                    }
+                }
+                fullBackupFeedback?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (msg.startsWith("✓")) Color(0xFF16A34A) else MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        }
+
+        // In-App GitHub Releases Update Checker Card (v4.2)
+        ElevatedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (isUz) "Ilova Yangilanishlari (GitHub Releases)" else "App Updates (GitHub Releases)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Button(
+                    onClick = { vm.checkForAppUpdate("4.2.0") },
+                    enabled = !isCheckingUpdate,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("check_updates_button")
+                ) {
+                    if (isCheckingUpdate) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (isUz) "Yangilanishni tekshirish" else "Check for Updates")
+                }
+
+                updateCheckResult?.let { res ->
+                    if (res.isUpdateAvailable) {
+                        Text(
+                            text = if (isUz) "🎉 Yangi versiya mavjud: v${res.latestVersion} (joriy: v${res.currentVersion})"
+                            else "🎉 New version available: v${res.latestVersion} (current: v${res.currentVersion})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF16A34A),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (res.downloadUrl.isNotBlank()) {
+                            FilledTonalButton(
+                                onClick = {
+                                    runCatching {
+                                        val intent = android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            Uri.parse(res.downloadUrl)
+                                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        context.startActivity(intent)
+                                    }
+                                }
+                            ) {
+                                Text(if (isUz) "Yuklab olish" else "Download Update")
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = if (isUz) "✓ Eng so'nggi versiya o'rnatilgan (v${res.currentVersion})"
+                            else "✓ You are on the latest version (v${res.currentVersion})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF16A34A)
+                        )
+                    }
+                }
+
+                updateCheckError?.let { err ->
+                    Text(
+                        text = "✕ $err",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        }
         }
 
         Text(
-            text = "PhoneAgent AI v4.1.0",
+            text = "PhoneAgent AI v4.2.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)

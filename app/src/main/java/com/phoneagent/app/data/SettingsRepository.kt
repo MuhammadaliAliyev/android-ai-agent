@@ -78,6 +78,7 @@ data class AgentSettings(
     val temperature: Float = 0.1f,
     val localMaxTokens: Int = 1024,
     val safetyConfirmEnabled: Boolean = true,
+    val biometricConfirmEnabled: Boolean = false,
     val redactSensitiveData: Boolean = true,
     val protectBankingApps: Boolean = true,
     val protectedPackages: List<String> = SafetyGuardrail.DEFAULT_PROTECTED_PACKAGES.sorted(),
@@ -396,6 +397,7 @@ class SettingsRepository(
             temperature = prefs.getFloat("temperature", 0.1f),
             localMaxTokens = prefs.getInt("local_max_tokens", 1024),
             safetyConfirmEnabled = prefs.getBoolean("safety_confirm", true),
+            biometricConfirmEnabled = prefs.getBoolean("biometric_confirm", false),
             redactSensitiveData = prefs.getBoolean("redact_sensitive_data", true),
             protectBankingApps = prefs.getBoolean("protect_banking_apps", true),
             protectedPackages = parsedProtected,
@@ -440,6 +442,7 @@ class SettingsRepository(
             .putFloat("temperature", updated.temperature)
             .putInt("local_max_tokens", updated.localMaxTokens)
             .putBoolean("safety_confirm", updated.safetyConfirmEnabled)
+            .putBoolean("biometric_confirm", updated.biometricConfirmEnabled)
             .putBoolean("redact_sensitive_data", updated.redactSensitiveData)
             .putBoolean("protect_banking_apps", updated.protectBankingApps)
             .putString("protected_packages", json.encodeToString(updated.protectedPackages))

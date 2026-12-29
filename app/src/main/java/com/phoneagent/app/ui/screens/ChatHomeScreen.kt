@@ -323,7 +323,20 @@ fun ChatHomeScreen(
                 )
             },
             confirmButton = {
-                Button(onClick = { vm.resolveConfirmation(true) }) {
+                Button(onClick = {
+                    if (settings.biometricConfirmEnabled) {
+                        com.phoneagent.app.safety.BiometricAuthHelper.authenticate(
+                            context = context,
+                            title = if (isUz) "Biometrik tasdiq" else "Biometric Confirmation",
+                            subtitle = pending.actionDescription.take(120),
+                            cancelLabel = if (isUz) "Bekor qilish" else "Cancel",
+                            onAuthenticated = { vm.resolveConfirmation(true) },
+                            onCancelled = {}
+                        )
+                    } else {
+                        vm.resolveConfirmation(true)
+                    }
+                }) {
                     Text(if (isUz) "Tasdiqlash" else "Confirm")
                 }
             },
@@ -445,7 +458,7 @@ fun ChatHomeScreen(
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
                     !activeThreadTitle.isNullOrBlank() && chatThreads.size > 1 -> "💬 $activeThreadTitle"
-                    else -> if (isUz) "v4.1 • Ovoz 3.0 & Xotira Nazorati" else "v4.1 • Voice 3.0 & Storage Hygiene"
+                    else -> if (isUz) "v4.2 • To'liq AI Yordamchi" else "v4.2 • Production AI Assistant"
                 }
                 Text(
                     text = subtitle,

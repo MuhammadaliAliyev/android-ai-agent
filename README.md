@@ -1,18 +1,15 @@
-# PhoneAgent AI v4.1
+# PhoneAgent AI v4.2
 
-Autonomous Multimodal Android AI Assistant (`com.phoneagent.app`) — **Ovoz 3.0 (Audio Focus, TTS tezlik & LRU kesh)**, **Ilova Xotirasi Nazorati (Auto-Clean)**, **4 ta tartibli Sozlamalar bo‘limi**, **Deep Automation 2.0**, **Ko‘p Suhbatli Chatlar**, **AES-256 Shaxsiy Xotira**, **"👁 Ekranga qara"**, **Jonli API Model Picker**, **SSE Streaming Chat**, **Multi-API Auto-Fallback**, **Cloud AI TTS API**, **~12 MB Release APK**, **Local SLM 2.0**, **Vision Set-of-Mark**, va **Gemini Live Voice**.
+Autonomous Multimodal Android AI Assistant (`com.phoneagent.app`) — **Production Edition**: **Biometrik Tasdiq**, **To‘liq Zaxira (Backup & Restore)**, **Ilova ichidan GitHub Releases Yangilanish Tekshiruvi**, **Ovoz 3.0**, **Ilova Xotirasi Nazorati (Auto-Clean)**, **4-Bo‘limli Sozlamalar**, **Deep Automation 2.0**, **Ko‘p Suhbatli Chatlar**, **AES-256 Shaxsiy Xotira**, **"👁 Ekranga qara"**, **SSE Streaming Chat**, **Multi-API Auto-Fallback**, **Cloud AI TTS API**, **Local SLM 2.0**, **Vision Set-of-Mark**, va **Gemini Live Voice**.
 
-## Yangi imkoniyatlar (v4.1)
+## Yangi imkoniyatlar (v4.2)
 
-1. **🧹 Ilova Xotirasi Nazorati (`StorageHygieneManager` + `PhoneAgentApp`):**
-   - Ma’lumotlar cheksiz o‘sib ketmasligi uchun ilova ishga tushganda avtomatik cheklov ishlaydi: **maks. 300 chat xabari**, **maks. 250 harakat logi**, va **maks. 25 fayl / 10 MB LRU Cloud TTS audio keshi**.
-   - Sozlamalarda bazaning, TTS keshning va oflayn modellarning aniq hajmi ko‘rinadi hamda 1 bosishda **Keshni tozalash** / **Loglarni tozalash** mavjud.
-2. **🗂 Tartibli 4-Bo‘limli Sozlamalar (`SettingsScreen`):**
-   - Bitta uzun oyna o‘rniga 4 ta qulay bo‘limga ajratildi: **🤖 AI & API**, **🎙 Ovoz & UI**, **🛡 Xavfsizlik**, va **🧹 Xotira**.
-3. **🔊 Ovoz 3.0 (`VoiceManager` + `MainActivity`):**
-   - **Audio Focus (`AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`):** agent gapirayotganda musiqa/YouTube yumshoq pasayadi va tugagach davom etadi.
-   - **TTS Tezligi (`0.75x–1.50x`)** va **LRU Disk Audio Kesh** (takroriy frazalarda API limitini tejaydi).
-   - **Silkitib uyg‘otish (Shake-to-Ask):** ilova ochiq paytida telefonni silkitib Live ovozli rejimni yoqish.
+1. **🔐 Biometrik Tasdiq (`BiometricAuthHelper`):**
+   - **🛡 Xavfsizlik** bo‘limidan yoqilganda, muhim amallarni (to‘lov, o‘chirish, yakuniy xabar yuborish) tasdiqlash oldidan tizim barmoq izi, FaceID yoki ekran PIN kodini so‘raydi.
+2. **💾 To‘liq Zaxira (`FullBackupCodec`):**
+   - **🧹 Xotira** bo‘limidan barcha sozlamalar, shaxsiy xotira va makroslarni bitta JSON faylga eksport qilish va boshqa qurilmada tiklash (API kalitlar xavfsizlik uchun eksport qilinmaydi).
+3. **🔄 Ilova ichidan Yangilanish Tekshiruvi (`AppUpdateChecker`):**
+   - GitHub Releases API orqali yangi versiya mavjudligini tekshirish va 1 bosishda yuklab olish.
 
 ## Yig'ish va Testlash (Build & Test)
 

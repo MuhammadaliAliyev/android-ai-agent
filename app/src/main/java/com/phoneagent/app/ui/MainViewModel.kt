@@ -264,6 +264,67 @@ class MainViewModel @Inject constructor(
         settingsRepo.resetUsageStats()
     }
 
+    private val _isCheckingUpdate = MutableStateFlow(false)
+    val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate
+
+    private val _updateCheckResult = MutableStateFlow<com.phoneagent.app.system.UpdateCheckResult?>(null)
+    val updateCheckResult: StateFlow<com.phoneagent.app.system.UpdateCheckResult?> = _updateCheckResult
+
+    private val _updateCheckError = MutableStateFlow<String?>(null)
+    val updateCheckError: StateFlow<String?> = _updateCheckError
+
+    fun checkForAppUpdate(currentVersion: String = "4.2.0") {
+        if (_isCheckingUpdate.value) return
+        viewModelScope.launch {
+            _isCheckingUpdate.value = true
+            _updateCheckError.value = null
+            cloudApiProvider.checkLatestRelease(currentVersion).fold(
+                onSuccess = { _updateCheckResult.value = it },
+                onFailure = { err -> _updateCheckError.value = err.message ?: "Update check failed" }
+            )
+            _isCheckingUpdate.value = false
+        }
+    }
+
+    fun exportFullBackupJson(): String = com.phoneagent.app.data.FullBackupCodec.exportAll(
+        settings = settingsRepo.settings.value,
+        memories = settingsRepo.userMemories.value,
+        workflows = workflows.value
+    )
+
+    fun importFullBackupJson(rawJson: String, onDone: (Result<String>) -> Unit) {
+        val parsed = com.phoneagent.app.data.FullBackupCodec.importAll(rawJson)
+        val data = parsed.getOrElse { err ->
+            onDone(Result.failure(err))
+            return
+        }
+        viewModelScope.launch {
+            settingsRepo.update { current ->
+                com.phoneagent.app.data.FullBackupCodec.applySnapshotToSettings(current, data.settingsSnapshot)
+            }
+            var memAdded = 0
+            data.memories.forEach { m ->
+                if (settingsRepo.addUserMemory(m.fact, m.category) != null) memAdded++
+            }
+            val existingWf = workflows.value.map { it.name.trim().lowercase() }.toSet()
+            var wfAdded = 0
+            data.workflows.forEach { wf ->
+                if (wf.name.trim().lowercase() !in existingWf) {
+                    val id = savedWorkflowDao.insert(wf)
+                    workflowScheduler.syncSchedule(wf.copy(id = id))
+                    wfAdded++
+                }
+            }
+            val isUz = settingsRepo.settings.value.language == "uz"
+            val summary = if (isUz) {
+                "✓ Tiklandi: sozlamalar, $memAdded xotira, $wfAdded makros"
+            } else {
+                "✓ Restored: settings, $memAdded memories, $wfAdded workflows"
+            }
+            onDone(Result.success(summary))
+        }
+    }
+
     fun unloadLocalModel() {
         localSlmProvider.unload()
     }

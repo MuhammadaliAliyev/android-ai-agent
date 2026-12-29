@@ -182,6 +182,9 @@ class CloudApiProvider @Inject constructor(
         return generateNextAction(pingSystem, "Ping test")
     }
 
+    suspend fun checkLatestRelease(currentVersion: String): Result<com.phoneagent.app.system.UpdateCheckResult> =
+        com.phoneagent.app.system.AppUpdateChecker(client).checkLatestRelease(currentVersion)
+
     private fun executeProviderCall(
         provider: CloudProviderType,
         apiKey: String,
