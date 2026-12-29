@@ -101,6 +101,9 @@ class AgentOrchestrator @Inject constructor(
     private val _lastWorkflowDraft = MutableStateFlow<WorkflowDraft?>(null)
     val lastWorkflowDraft: StateFlow<WorkflowDraft?> = _lastWorkflowDraft
 
+    private val _streamingReply = MutableStateFlow("")
+    val streamingReply: StateFlow<String> = _streamingReply
+
     val conversation: StateFlow<List<ChatMessage>> = chatMessageDao.observeAll()
         .map { entities ->
             entities.takeLast(80).map { entity ->
@@ -327,6 +330,7 @@ Safety Rule:
         stopRequested = true
         _isLiveMode.value = false
         _isVisionActive.value = false
+        _streamingReply.value = ""
         safetyGuardrail.resolve(false)
         activeJob?.cancel()
         activeJob = null
@@ -349,6 +353,7 @@ Safety Rule:
         stopRequested = false
         _isRunning.value = true
         _isVisionActive.value = false
+        _streamingReply.value = ""
         _currentGoal.value = userGoal
         _currentStep.value = 0
         _trace.value = emptyList()
@@ -367,6 +372,43 @@ Safety Rule:
         }
 
         try {
+            // v3.8: Fast SSE streaming path for pure conversational chat when CloudApiProvider is active
+            if (cfg.streamingChatEnabled && isPureConversationalPrompt(userGoal)) {
+                val initialProvider = llmRouter.activeProvider(1, requiresVision = false)
+                if (initialProvider is com.phoneagent.app.llm.CloudApiProvider) {
+                    updateStatus(if (isUz) "Javob yozilmoqda..." else "Streaming reply...")
+                    val replyLang = if (isUz) "Uzbek (O'zbek tili)" else "English"
+                    val chatSys = "You are PhoneAgent AI, a friendly, concise, and helpful assistant. " +
+                        "Reply naturally in $replyLang. Do NOT output JSON — reply in plain natural text."
+                    val chatPrompt = buildString {
+                        if (conversationSummary.isNotBlank()) {
+                            append("Previous Conversation:\n")
+                            append(conversationSummary)
+                            append("\n\n")
+                        }
+                        append("User: ")
+                        append(userGoal)
+                    }
+                    val streamRes = initialProvider.streamChatReply(
+                        systemPrompt = chatSys,
+                        userPrompt = chatPrompt,
+                        onPartialText = { partial ->
+                            if (!stopRequested) {
+                                _streamingReply.value = partial
+                            }
+                        }
+                    )
+                    val streamedText = streamRes.getOrNull()?.trim().orEmpty()
+                    if (streamedText.isNotBlank()) {
+                        _streamingReply.value = ""
+                        recordStep(userGoal, 1, "Streaming conversational reply", "chat", "SUCCESS")
+                        updateStatus(if (isUz) "Tayyor" else "Ready")
+                        return streamedText
+                    }
+                    _streamingReply.value = ""
+                }
+            }
+
             for (step in 1..maxSteps) {
                 if (stopRequested) {
                     return if (isUz) "Foydalanuvchi tomonidan to'xtatildi." else "Stopped by user."
@@ -951,5 +993,33 @@ Safety Rule:
                 status = status
             )
         )
+    }
+
+    companion object {
+        private val DEVICE_ACTION_KEYWORDS = listOf(
+            "och", "ochib", "bos", "bosing", "kir", "yoz", "jo'nat", "yubor", "qo'y", "yoq", "o'chir",
+            "chiroq", "fonar", "budilnik", "soat", "qo'ng'iroq", "telefon qil", "sms", "xabar",
+            "bildirishnoma", "ekran", "skrinshot", "sozlama", "ovozni", "tovush", "nusxa",
+            "telegram", "youtube", "instagram", "whatsapp", "chrome", "gmail", "maps", "spotify",
+            "wifi", "wi-fi", "bluetooth", "flashlight", "alarm", "volume", "settings", "dial",
+            "open ", "tap ", "click ", "press ", "scroll", "swipe", "type ", "send ", "call ",
+            "turn on", "turn off", "screen", "notification", "clipboard", "paste", "back", "home"
+        )
+
+        private val CONVERSATIONAL_PREFIXES = listOf(
+            "salom", "assalomu", "qalaysan", "qandaysan", "rahmat", "kim", "nima", "nega",
+            "qanday", "qayerda", "qachon", "tushuntir", "tarjima", "maslahat", "hisobla",
+            "hello", "hi ", "hey ", "thanks", "thank you", "who ", "what ", "why ", "how ",
+            "explain", "translate", "give me", "tell me", "help me understand"
+        )
+
+        internal fun isPureConversationalPrompt(goal: String): Boolean {
+            val lower = goal.trim().lowercase()
+            if (lower.isBlank()) return false
+            if (DEVICE_ACTION_KEYWORDS.any { lower.contains(it) }) return false
+            if (lower.endsWith("?")) return true
+            if (CONVERSATIONAL_PREFIXES.any { lower.startsWith(it) || lower == it.trim() }) return true
+            return false
+        }
     }
 }

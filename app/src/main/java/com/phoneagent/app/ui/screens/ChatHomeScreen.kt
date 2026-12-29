@@ -155,6 +155,7 @@ fun ChatHomeScreen(
     val statusMessage by vm.statusMessage.collectAsState()
     val trace by vm.trace.collectAsState()
     val conversation by vm.conversation.collectAsState()
+    val streamingReply by vm.streamingReply.collectAsState()
     val pendingConfirmation by vm.pendingConfirmation.collectAsState()
 
     val isListening by vm.voiceManager.isListening.collectAsState()
@@ -405,7 +406,7 @@ fun ChatHomeScreen(
                 val subtitle = when {
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
-                    else -> if (isUz) "v3.7 • Chat, Live & Cloud TTS" else "v3.7 • Chat, Live & Cloud TTS"
+                    else -> if (isUz) "v3.8 • Streaming, Multi-API & TTS" else "v3.8 • Streaming, Multi-API & TTS"
                 }
                 Text(
                     text = subtitle,
@@ -615,7 +616,27 @@ fun ChatHomeScreen(
                         )
                     }
 
-                    if (isRunning || hasActionTrace) {
+                    if (streamingReply.isNotBlank()) {
+                        item(key = "streaming_reply_bubble") {
+                            ChatMessageBubble(
+                                msg = ChatMessage(
+                                    id = -1L,
+                                    isUser = false,
+                                    text = "$streamingReply▌",
+                                    timestamp = System.currentTimeMillis()
+                                ),
+                                isUz = isUz,
+                                isSpeaking = false,
+                                isCopied = false,
+                                onCopy = { copyToDeviceClipboard(context, streamingReply) },
+                                onEditToInput = {},
+                                onSpeak = {},
+                                onRetry = {}
+                            )
+                        }
+                    }
+
+                    if ((isRunning && streamingReply.isBlank()) || hasActionTrace) {
                         item(key = "live_execution_trace") {
                             LiveExecutionTraceCard(
                                 isUz = isUz,

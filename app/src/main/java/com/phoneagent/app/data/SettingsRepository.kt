@@ -21,6 +21,17 @@ enum class VisionMode { OFF, AUTO_FALLBACK, ALWAYS }
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class LocalDelegate { AUTO, CPU, GPU }
 
+data class ApiUsageStats(
+    val totalRequests: Long = 0L,
+    val promptTokens: Long = 0L,
+    val completionTokens: Long = 0L,
+    val visionCalls: Long = 0L,
+    val ttsCalls: Long = 0L,
+    val fallbackSaves: Long = 0L
+) {
+    val totalTokens: Long get() = promptTokens + completionTokens
+}
+
 data class AgentSettings(
     val aiMode: AiMode = AiMode.CLOUD_API,
     val cloudProvider: CloudProviderType = CloudProviderType.GEMINI,
@@ -34,6 +45,12 @@ data class AgentSettings(
     val apiKey: String = "",
     val baseUrl: String = "https://openrouter.ai/api/v1",
     val cloudModelName: String = "gemini-2.5-flash",
+    val streamingChatEnabled: Boolean = true,
+    val fallbackEnabled: Boolean = false,
+    val fallbackProvider: CloudProviderType = CloudProviderType.OPENAI_COMPATIBLE,
+    val fallbackApiKey: String = "",
+    val fallbackBaseUrl: String = "https://api.groq.com/openai/v1",
+    val fallbackModelName: String = "llama-3.3-70b-versatile",
     val localModelPath: String = "",
     val localDelegate: LocalDelegate = LocalDelegate.AUTO,
     val localIdleUnloadMinutes: Int = 3,
@@ -69,6 +86,11 @@ data class AgentSettings(
         ttsVoiceName = ttsVoiceName.trim().ifBlank {
             if (cloudProvider == CloudProviderType.GEMINI) "Kore" else "alloy"
         },
+        fallbackBaseUrl = fallbackBaseUrl.trim().ifBlank { "https://api.groq.com/openai/v1" },
+        fallbackModelName = fallbackModelName.trim().ifBlank {
+            if (fallbackProvider == CloudProviderType.GEMINI) "gemini-2.5-flash"
+            else "llama-3.3-70b-versatile"
+        },
         protectedPackages = protectedPackages
             .map { it.trim().lowercase() }
             .filter { it.isNotEmpty() }
@@ -87,6 +109,56 @@ class SettingsRepository(
 
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<AgentSettings> = _settings
+
+    private val _usageStats = MutableStateFlow(loadUsageStats())
+    val usageStats: StateFlow<ApiUsageStats> = _usageStats
+
+    private fun loadUsageStats(): ApiUsageStats = ApiUsageStats(
+        totalRequests = prefs.getLong("usage_total_requests", 0L),
+        promptTokens = prefs.getLong("usage_prompt_tokens", 0L),
+        completionTokens = prefs.getLong("usage_completion_tokens", 0L),
+        visionCalls = prefs.getLong("usage_vision_calls", 0L),
+        ttsCalls = prefs.getLong("usage_tts_calls", 0L),
+        fallbackSaves = prefs.getLong("usage_fallback_saves", 0L)
+    )
+
+    fun recordApiUsage(
+        promptTokens: Long = 0L,
+        completionTokens: Long = 0L,
+        usedVision: Boolean = false,
+        usedFallback: Boolean = false
+    ) {
+        val prev = _usageStats.value
+        val next = prev.copy(
+            totalRequests = prev.totalRequests + 1L,
+            promptTokens = prev.promptTokens + promptTokens.coerceAtLeast(0L),
+            completionTokens = prev.completionTokens + completionTokens.coerceAtLeast(0L),
+            visionCalls = prev.visionCalls + if (usedVision) 1L else 0L,
+            fallbackSaves = prev.fallbackSaves + if (usedFallback) 1L else 0L
+        )
+        saveUsageStats(next)
+    }
+
+    fun recordTtsCall() {
+        val prev = _usageStats.value
+        saveUsageStats(prev.copy(ttsCalls = prev.ttsCalls + 1L))
+    }
+
+    fun resetUsageStats() {
+        saveUsageStats(ApiUsageStats())
+    }
+
+    private fun saveUsageStats(stats: ApiUsageStats) {
+        prefs.edit()
+            .putLong("usage_total_requests", stats.totalRequests)
+            .putLong("usage_prompt_tokens", stats.promptTokens)
+            .putLong("usage_completion_tokens", stats.completionTokens)
+            .putLong("usage_vision_calls", stats.visionCalls)
+            .putLong("usage_tts_calls", stats.ttsCalls)
+            .putLong("usage_fallback_saves", stats.fallbackSaves)
+            .apply()
+        _usageStats.value = stats
+    }
 
     private fun load(): AgentSettings {
         val rawQuick = prefs.getString("quick_commands", null)
@@ -139,6 +211,19 @@ class SettingsRepository(
             apiKey = prefs.getString("api_key", "") ?: "",
             baseUrl = prefs.getString("base_url", "https://openrouter.ai/api/v1") ?: "https://openrouter.ai/api/v1",
             cloudModelName = prefs.getString("cloud_model", "gemini-2.5-flash") ?: "gemini-2.5-flash",
+            streamingChatEnabled = prefs.getBoolean("streaming_chat_enabled", true),
+            fallbackEnabled = prefs.getBoolean("fallback_enabled", false),
+            fallbackProvider = runCatching {
+                CloudProviderType.valueOf(
+                    prefs.getString("fallback_provider", CloudProviderType.OPENAI_COMPATIBLE.name)
+                        ?: CloudProviderType.OPENAI_COMPATIBLE.name
+                )
+            }.getOrDefault(CloudProviderType.OPENAI_COMPATIBLE),
+            fallbackApiKey = prefs.getString("fallback_api_key", "") ?: "",
+            fallbackBaseUrl = prefs.getString("fallback_base_url", "https://api.groq.com/openai/v1")
+                ?: "https://api.groq.com/openai/v1",
+            fallbackModelName = prefs.getString("fallback_model_name", "llama-3.3-70b-versatile")
+                ?: "llama-3.3-70b-versatile",
             localModelPath = prefs.getString("local_model_path", "") ?: "",
             localDelegate = runCatching {
                 LocalDelegate.valueOf(
@@ -179,6 +264,12 @@ class SettingsRepository(
             .putString("api_key", updated.apiKey)
             .putString("base_url", updated.baseUrl)
             .putString("cloud_model", updated.cloudModelName)
+            .putBoolean("streaming_chat_enabled", updated.streamingChatEnabled)
+            .putBoolean("fallback_enabled", updated.fallbackEnabled)
+            .putString("fallback_provider", updated.fallbackProvider.name)
+            .putString("fallback_api_key", updated.fallbackApiKey)
+            .putString("fallback_base_url", updated.fallbackBaseUrl)
+            .putString("fallback_model_name", updated.fallbackModelName)
             .putString("local_model_path", updated.localModelPath)
             .putString("local_delegate", updated.localDelegate.name)
             .putInt("local_idle_unload_minutes", updated.localIdleUnloadMinutes)

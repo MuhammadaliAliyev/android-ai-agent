@@ -61,7 +61,7 @@ class CloudTtsProvider @Inject constructor(
                     else "API Key is required for Cloud AI TTS."
                 }
 
-                when (cfg.cloudProvider) {
+                val audio = when (cfg.cloudProvider) {
                     CloudProviderType.GEMINI -> synthesizeWithGemini(
                         apiKey = cfg.apiKey,
                         model = cfg.ttsModelName.ifBlank { DEFAULT_GEMINI_TTS_MODEL },
@@ -76,6 +76,8 @@ class CloudTtsProvider @Inject constructor(
                         text = cleanText
                     )
                 }
+                settingsRepo.recordTtsCall()
+                audio
             }
         }
 

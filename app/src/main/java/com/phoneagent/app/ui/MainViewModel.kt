@@ -9,12 +9,14 @@ import com.phoneagent.app.agent.WorkflowDraft
 import com.phoneagent.app.data.ActionLogDao
 import com.phoneagent.app.data.AgentSettings
 import com.phoneagent.app.data.AiMode
+import com.phoneagent.app.data.ApiUsageStats
 import com.phoneagent.app.data.SavedWorkflowDao
 import com.phoneagent.app.data.SavedWorkflowEntity
 import com.phoneagent.app.data.SettingsRepository
 import com.phoneagent.app.data.ThemeMode
 import com.phoneagent.app.data.VisionMode
 import com.phoneagent.app.data.WorkflowCodec
+import com.phoneagent.app.llm.AvailableModelsResult
 import com.phoneagent.app.llm.CloudApiProvider
 import com.phoneagent.app.llm.DownloadedLocalModel
 import com.phoneagent.app.llm.LocalModelDownloadManager
@@ -47,6 +49,7 @@ class MainViewModel @Inject constructor(
 ) : ViewModel() {
 
     val settings: StateFlow<AgentSettings> = settingsRepo.settings
+    val usageStats: StateFlow<ApiUsageStats> = settingsRepo.usageStats
     val isRunning: StateFlow<Boolean> = orchestrator.isRunning
     val isLiveMode: StateFlow<Boolean> = orchestrator.isLiveMode
     val isVisionActive: StateFlow<Boolean> = orchestrator.isVisionActive
@@ -55,6 +58,7 @@ class MainViewModel @Inject constructor(
     val statusMessage: StateFlow<String> = orchestrator.statusMessage
     val trace: StateFlow<List<TraceItem>> = orchestrator.trace
     val conversation: StateFlow<List<ChatMessage>> = orchestrator.conversation
+    val streamingReply: StateFlow<String> = orchestrator.streamingReply
     val lastResult: StateFlow<String> = orchestrator.lastResult
     val lastWorkflowDraft: StateFlow<WorkflowDraft?> = orchestrator.lastWorkflowDraft
     val pendingConfirmation: StateFlow<PendingConfirmation?> = safetyGuardrail.pendingConfirmation
@@ -77,6 +81,15 @@ class MainViewModel @Inject constructor(
 
     private val _apiTestStatus = MutableStateFlow<String?>(null)
     val apiTestStatus: StateFlow<String?> = _apiTestStatus
+
+    private val _isFetchingModels = MutableStateFlow(false)
+    val isFetchingModels: StateFlow<Boolean> = _isFetchingModels
+
+    private val _availableModels = MutableStateFlow<AvailableModelsResult?>(null)
+    val availableModels: StateFlow<AvailableModelsResult?> = _availableModels
+
+    private val _modelsFetchStatus = MutableStateFlow<String?>(null)
+    val modelsFetchStatus: StateFlow<String?> = _modelsFetchStatus
 
     fun submitGoal(goal: String) {
         if (goal.isBlank() || isRunning.value) return
@@ -198,6 +211,40 @@ class MainViewModel @Inject constructor(
 
     fun clearApiTestStatus() {
         _apiTestStatus.value = null
+    }
+
+    fun fetchAvailableModels() {
+        if (_isFetchingModels.value) return
+        viewModelScope.launch {
+            _isFetchingModels.value = true
+            _modelsFetchStatus.value = null
+            val isUz = settings.value.language == "uz"
+            val res = cloudApiProvider.fetchAvailableModels()
+            res.fold(
+                onSuccess = { result ->
+                    _availableModels.value = result
+                    val total = result.chatModels.size + result.ttsModels.size + result.sttModels.size
+                    _modelsFetchStatus.value = if (isUz) {
+                        "✓ $total ta model yuklandi (${result.chatModels.size} chat, ${result.ttsModels.size} TTS)"
+                    } else {
+                        "✓ Loaded $total models (${result.chatModels.size} chat, ${result.ttsModels.size} TTS)"
+                    }
+                },
+                onFailure = { err ->
+                    val prefix = if (isUz) "✕ Yuklab bo'lmadi: " else "✕ Fetch failed: "
+                    _modelsFetchStatus.value = prefix + (err.message ?: "Unknown error")
+                }
+            )
+            _isFetchingModels.value = false
+        }
+    }
+
+    fun clearModelsFetchStatus() {
+        _modelsFetchStatus.value = null
+    }
+
+    fun resetUsageStats() {
+        settingsRepo.resetUsageStats()
     }
 
     fun unloadLocalModel() {

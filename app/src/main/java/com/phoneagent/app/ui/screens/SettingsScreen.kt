@@ -92,10 +92,16 @@ fun SettingsScreen(vm: MainViewModel) {
 
     val isTestingApi by vm.isTestingApi.collectAsState()
     val apiTestStatus by vm.apiTestStatus.collectAsState()
+    val isFetchingModels by vm.isFetchingModels.collectAsState()
+    val availableModels by vm.availableModels.collectAsState()
+    val modelsFetchStatus by vm.modelsFetchStatus.collectAsState()
+    val usageStats by vm.usageStats.collectAsState()
     val isLocalLoaded by vm.isLocalModelLoaded.collectAsState()
     val localTokPerSec by vm.localTokensPerSec.collectAsState()
 
     var showApiKey by remember { mutableStateOf(false) }
+    var showFallbackApiKey by remember { mutableStateOf(false) }
+    var showFallbackSection by remember { mutableStateOf(settings.fallbackEnabled) }
     var isImportingModel by remember { mutableStateOf(false) }
     var modelImportFeedback by remember { mutableStateOf<String?>(null) }
     var newProtectedPkg by remember { mutableStateOf("") }
@@ -450,11 +456,14 @@ fun SettingsScreen(vm: MainViewModel) {
                 }
 
                 if (settings.ttsEngine == TtsEngine.CLOUD_AI) {
-                    val ttsModelPresets = if (settings.cloudProvider == CloudProviderType.GEMINI) {
+                    val defaultTtsModels = if (settings.cloudProvider == CloudProviderType.GEMINI) {
                         CloudTtsProvider.GEMINI_TTS_MODELS
                     } else {
                         CloudTtsProvider.OPENAI_TTS_MODELS
                     }
+                    val ttsModelPresets = ((availableModels?.ttsModels.orEmpty()) + defaultTtsModels)
+                        .distinct()
+                        .take(8)
                     val ttsVoicePresets = if (settings.cloudProvider == CloudProviderType.GEMINI) {
                         CloudTtsProvider.GEMINI_VOICES
                     } else {
@@ -669,7 +678,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                val modelPresets = if (settings.cloudProvider == CloudProviderType.GEMINI) {
+                val defaultModelPresets = if (settings.cloudProvider == CloudProviderType.GEMINI) {
                     listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash")
                 } else {
                     listOf(
@@ -679,6 +688,9 @@ fun SettingsScreen(vm: MainViewModel) {
                         "deepseek-chat"
                     )
                 }
+                val modelPresets = ((availableModels?.chatModels.orEmpty().take(10)) + defaultModelPresets)
+                    .distinct()
+                    .take(12)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     modelPresets.forEach { preset ->
                         FilterChip(
@@ -688,6 +700,42 @@ fun SettingsScreen(vm: MainViewModel) {
                         )
                     }
                 }
+
+                OutlinedButton(
+                    onClick = { vm.fetchAvailableModels() },
+                    enabled = !isFetchingModels && settings.apiKey.isNotBlank(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("fetch_models_button")
+                ) {
+                    if (isFetchingModels) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (isUz) "API'dan modellarni jonli yuklash" else "Fetch Live Models from API")
+                }
+
+                modelsFetchStatus?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (msg.startsWith("✓")) Color(0xFF16A34A) else MaterialTheme.colorScheme.error
+                    )
+                }
+
+                SettingSwitchRow(
+                    title = if (isUz) "Jonli Streaming Chat (SSE)" else "Streaming Chat (SSE)",
+                    subtitle = if (isUz) "Oddiy suhbat javoblari so'zma-so'z tezroq chiqadi"
+                    else "Stream conversational replies word-by-word with lower latency",
+                    checked = settings.streamingChatEnabled,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(streamingChatEnabled = checked) }
+                    },
+                    switchTag = "streaming_chat_switch"
+                )
 
                 val tempFormatted = String.format(Locale.US, "%.2f", settings.temperature)
                 Text(
@@ -725,6 +773,102 @@ fun SettingsScreen(vm: MainViewModel) {
                         style = MaterialTheme.typography.bodySmall,
                         color = if (msg.startsWith("✓")) Color(0xFF16A34A) else MaterialTheme.colorScheme.error
                     )
+                }
+
+                HorizontalDivider()
+
+                // Collapsible Multi-API Auto-Fallback section (v3.8)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showFallbackSection = !showFallbackSection }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isUz) "Zaxira API profili (Auto-Fallback)"
+                        else "Backup API Profile (Auto-Fallback)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        if (showFallbackSection) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                if (showFallbackSection) {
+                    SettingSwitchRow(
+                        title = if (isUz) "Limit/xatolikda zaxira API'ga o'tish" else "Auto-Fallback on 429 / Errors",
+                        subtitle = if (isUz) "Asosiy API 429/limit yoki server xatosi bersa avtomatik zaxira modelga o'tadi"
+                        else "Automatically switch to backup provider on rate limits or server errors",
+                        checked = settings.fallbackEnabled,
+                        onCheckedChange = { checked ->
+                            vm.updateSettings { it.copy(fallbackEnabled = checked) }
+                        },
+                        switchTag = "fallback_enabled_switch"
+                    )
+
+                    if (settings.fallbackEnabled) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CloudProviderType.entries.forEach { provider ->
+                                val label = if (provider == CloudProviderType.GEMINI) "Gemini" else "OpenAI / Groq"
+                                FilterChip(
+                                    selected = settings.fallbackProvider == provider,
+                                    onClick = {
+                                        vm.updateSettings { cfg ->
+                                            val nextModel = if (provider == CloudProviderType.GEMINI) {
+                                                "gemini-2.5-flash"
+                                            } else {
+                                                "llama-3.3-70b-versatile"
+                                            }
+                                            cfg.copy(fallbackProvider = provider, fallbackModelName = nextModel)
+                                        }
+                                    },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = settings.fallbackApiKey,
+                            onValueChange = { k -> vm.updateSettings { it.copy(fallbackApiKey = k.trim()) } },
+                            label = { Text(if (isUz) "Zaxira API Key" else "Backup API Key") },
+                            visualTransformation = if (showFallbackApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showFallbackApiKey = !showFallbackApiKey }) {
+                                    Icon(
+                                        if (showFallbackApiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = "Toggle backup API key"
+                                    )
+                                }
+                            },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("fallback_api_key_input")
+                        )
+
+                        if (settings.fallbackProvider == CloudProviderType.OPENAI_COMPATIBLE) {
+                            OutlinedTextField(
+                                value = settings.fallbackBaseUrl,
+                                onValueChange = { u -> vm.updateSettings { it.copy(fallbackBaseUrl = u.trim()) } },
+                                label = { Text(if (isUz) "Zaxira Base URL" else "Backup Base URL") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = settings.fallbackModelName,
+                            onValueChange = { m -> vm.updateSettings { it.copy(fallbackModelName = m.trim()) } },
+                            label = { Text(if (isUz) "Zaxira model nomi" else "Backup Model Name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
 
                 HorizontalDivider()
@@ -887,8 +1031,53 @@ fun SettingsScreen(vm: MainViewModel) {
             }
         }
 
+        // SECTION 5: API USAGE STATS (v3.8)
+        ElevatedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isUz) "API Foydalanish Statistikasi" else "API Usage Statistics",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { vm.resetUsageStats() },
+                        modifier = Modifier.testTag("reset_usage_button")
+                    ) {
+                        Text(if (isUz) "Tozalash" else "Reset")
+                    }
+                }
+
+                Text(
+                    text = if (isUz) {
+                        "So'rovlar: ${usageStats.totalRequests} • Jami tokenlar: ${usageStats.totalTokens} " +
+                            "(Kirish: ${usageStats.promptTokens}, Chiqish: ${usageStats.completionTokens})"
+                    } else {
+                        "Requests: ${usageStats.totalRequests} • Total tokens: ${usageStats.totalTokens} " +
+                            "(In: ${usageStats.promptTokens}, Out: ${usageStats.completionTokens})"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Text(
+                    text = if (isUz) {
+                        "Vision chaqiruvlari: ${usageStats.visionCalls} • Cloud TTS: ${usageStats.ttsCalls} • Zaxira qutqaruvlar: ${usageStats.fallbackSaves}"
+                    } else {
+                        "Vision calls: ${usageStats.visionCalls} • Cloud TTS: ${usageStats.ttsCalls} • Fallback saves: ${usageStats.fallbackSaves}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
         Text(
-            text = "PhoneAgent AI v3.7.0",
+            text = "PhoneAgent AI v3.8.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)
