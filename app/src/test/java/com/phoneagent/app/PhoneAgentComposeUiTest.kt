@@ -65,6 +65,10 @@ class PhoneAgentComposeUiTest {
             io.mockk.every { getMemorySummaryMb() } returns (2048L to 8192L)
         }
         val router = HybridLlmRouter(localProvider, cloudProvider, settingsRepo)
+        val workflowDao = mockk<com.phoneagent.app.data.SavedWorkflowDao>(relaxed = true) {
+            io.mockk.every { observeAll() } returns MutableStateFlow(emptyList())
+        }
+        val workflowScheduler = mockk<com.phoneagent.app.workflow.WorkflowScheduler>(relaxed = true)
         val orchestrator = AgentOrchestrator(
             llmRouter = router,
             systemActions = mockk(relaxed = true),
@@ -72,12 +76,15 @@ class PhoneAgentComposeUiTest {
             settingsRepo = settingsRepo,
             actionLogDao = logDao,
             chatMessageDao = chatDao,
+            savedWorkflowDao = workflowDao,
             voiceManager = voiceManager
         )
         return MainViewModel(
             orchestrator = orchestrator,
             settingsRepo = settingsRepo,
             actionLogDao = logDao,
+            savedWorkflowDao = workflowDao,
+            workflowScheduler = workflowScheduler,
             voiceManager = voiceManager,
             safetyGuardrail = guardrail,
             cloudApiProvider = cloudProvider,

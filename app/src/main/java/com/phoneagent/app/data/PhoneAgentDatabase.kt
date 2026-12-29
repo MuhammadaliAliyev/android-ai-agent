@@ -6,13 +6,14 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [ActionLogEntity::class, ChatMessageEntity::class],
-    version = 2,
+    entities = [ActionLogEntity::class, ChatMessageEntity::class, SavedWorkflowEntity::class],
+    version = 3,
     exportSchema = false
 )
 abstract class PhoneAgentDatabase : RoomDatabase() {
     abstract fun actionLogDao(): ActionLogDao
     abstract fun chatMessageDao(): ChatMessageDao
+    abstract fun savedWorkflowDao(): SavedWorkflowDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -26,6 +27,30 @@ abstract class PhoneAgentDatabase : RoomDatabase() {
                         `isError` INTEGER NOT NULL,
                         `stepsExecuted` INTEGER NOT NULL,
                         `timestamp` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `saved_workflows` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `goal` TEXT NOT NULL,
+                        `stepsJson` TEXT NOT NULL,
+                        `useMacroReplay` INTEGER NOT NULL,
+                        `scheduleType` TEXT NOT NULL,
+                        `scheduleHour` INTEGER NOT NULL,
+                        `scheduleMinute` INTEGER NOT NULL,
+                        `intervalHours` INTEGER NOT NULL,
+                        `isEnabled` INTEGER NOT NULL,
+                        `runCount` INTEGER NOT NULL,
+                        `lastRunAt` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
                     )
                     """.trimIndent()
                 )

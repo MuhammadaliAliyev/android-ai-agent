@@ -116,6 +116,7 @@ class AgentOrchestratorTest {
             settingsRepo = settingsRepo,
             actionLogDao = fakeDao,
             chatMessageDao = fakeChatDao,
+            savedWorkflowDao = mockk(relaxed = true),
             voiceManager = mockVoiceManager
         )
     }

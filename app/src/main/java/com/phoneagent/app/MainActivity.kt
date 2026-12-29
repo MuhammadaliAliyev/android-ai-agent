@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Badge
@@ -41,6 +42,7 @@ import com.phoneagent.app.ui.screens.ActionLogsScreen
 import com.phoneagent.app.ui.screens.ChatHomeScreen
 import com.phoneagent.app.ui.screens.PermissionsWizardScreen
 import com.phoneagent.app.ui.screens.SettingsScreen
+import com.phoneagent.app.ui.screens.WorkflowsScreen
 import com.phoneagent.app.ui.theme.PhoneAgentTheme
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -61,6 +63,7 @@ class MainActivity : ComponentActivity() {
                 val accessibilityConnected by AgentAccessibilityService.isConnected.collectAsState()
                 val isRunning by vm.isRunning.collectAsState()
                 val isLiveMode by vm.isLiveMode.collectAsState()
+                val workflowDraft by vm.lastWorkflowDraft.collectAsState()
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
                 val overlayMicPermissionLauncher = rememberLauncherForActivityResult(
@@ -127,6 +130,22 @@ class MainActivity : ComponentActivity() {
                                 icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
                                 label = { Text(if (isUz) "Tarix" else "Logs") }
                             )
+                            NavigationBarItem(
+                                selected = selectedTab == 4,
+                                onClick = { selectedTab = 4 },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (workflowDraft != null) {
+                                                Badge()
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Bolt, contentDescription = null)
+                                    }
+                                },
+                                label = { Text(if (isUz) "Makros" else "Macros") }
+                            )
                         }
                     }
                 ) { padding ->
@@ -144,6 +163,13 @@ class MainActivity : ComponentActivity() {
                                     onRunGoalAgain = { goal ->
                                         selectedTab = 0
                                         vm.submitGoal(goal)
+                                    }
+                                )
+                                4 -> WorkflowsScreen(
+                                    vm = vm,
+                                    onRunWorkflow = { workflow ->
+                                        selectedTab = 0
+                                        vm.runWorkflow(workflow)
                                     }
                                 )
                             }

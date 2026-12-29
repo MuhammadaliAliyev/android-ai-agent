@@ -63,6 +63,7 @@ class ChatAndLiveVoiceV22Test {
             settingsRepo = repo,
             actionLogDao = logDao,
             chatMessageDao = chatDao,
+            savedWorkflowDao = mockk(relaxed = true),
             voiceManager = mockk(relaxed = true)
         )
     }

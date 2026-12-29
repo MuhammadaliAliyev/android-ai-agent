@@ -209,6 +209,7 @@ class VisionSetOfMarkV25Test {
             settingsRepo = repo,
             actionLogDao = logDao,
             chatMessageDao = chatDao,
+            savedWorkflowDao = mockk(relaxed = true),
             voiceManager = mockk(relaxed = true)
         )
 

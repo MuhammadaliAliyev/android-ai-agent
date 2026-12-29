@@ -5,6 +5,7 @@ import androidx.room.Room
 import com.phoneagent.app.data.ActionLogDao
 import com.phoneagent.app.data.ChatMessageDao
 import com.phoneagent.app.data.PhoneAgentDatabase
+import com.phoneagent.app.data.SavedWorkflowDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -22,7 +23,7 @@ object AppModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): PhoneAgentDatabase =
         Room.databaseBuilder(context, PhoneAgentDatabase::class.java, "phone_agent.db")
-            .addMigrations(PhoneAgentDatabase.MIGRATION_1_2)
+            .addMigrations(PhoneAgentDatabase.MIGRATION_1_2, PhoneAgentDatabase.MIGRATION_2_3)
             .build()
 
     @Provides
@@ -30,6 +31,9 @@ object AppModule {
 
     @Provides
     fun provideChatMessageDao(db: PhoneAgentDatabase): ChatMessageDao = db.chatMessageDao()
+
+    @Provides
+    fun provideSavedWorkflowDao(db: PhoneAgentDatabase): SavedWorkflowDao = db.savedWorkflowDao()
 
     @Provides
     @Singleton

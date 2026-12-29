@@ -5,17 +5,22 @@ import androidx.lifecycle.viewModelScope
 import com.phoneagent.app.agent.AgentOrchestrator
 import com.phoneagent.app.agent.ChatMessage
 import com.phoneagent.app.agent.TraceItem
+import com.phoneagent.app.agent.WorkflowDraft
 import com.phoneagent.app.data.ActionLogDao
 import com.phoneagent.app.data.AgentSettings
 import com.phoneagent.app.data.AiMode
+import com.phoneagent.app.data.SavedWorkflowDao
+import com.phoneagent.app.data.SavedWorkflowEntity
 import com.phoneagent.app.data.SettingsRepository
 import com.phoneagent.app.data.ThemeMode
 import com.phoneagent.app.data.VisionMode
+import com.phoneagent.app.data.WorkflowCodec
 import com.phoneagent.app.llm.CloudApiProvider
 import com.phoneagent.app.llm.LocalSlmProvider
 import com.phoneagent.app.safety.PendingConfirmation
 import com.phoneagent.app.safety.SafetyGuardrail
 import com.phoneagent.app.voice.VoiceManager
+import com.phoneagent.app.workflow.WorkflowScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,6 +34,8 @@ class MainViewModel @Inject constructor(
     private val orchestrator: AgentOrchestrator,
     private val settingsRepo: SettingsRepository,
     private val actionLogDao: ActionLogDao,
+    private val savedWorkflowDao: SavedWorkflowDao,
+    private val workflowScheduler: WorkflowScheduler,
     val voiceManager: VoiceManager,
     private val safetyGuardrail: SafetyGuardrail,
     private val cloudApiProvider: CloudApiProvider,
@@ -45,12 +52,16 @@ class MainViewModel @Inject constructor(
     val trace: StateFlow<List<TraceItem>> = orchestrator.trace
     val conversation: StateFlow<List<ChatMessage>> = orchestrator.conversation
     val lastResult: StateFlow<String> = orchestrator.lastResult
+    val lastWorkflowDraft: StateFlow<WorkflowDraft?> = orchestrator.lastWorkflowDraft
     val pendingConfirmation: StateFlow<PendingConfirmation?> = safetyGuardrail.pendingConfirmation
 
     val isLocalModelLoaded: StateFlow<Boolean> = localSlmProvider.isModelLoaded
     val localTokensPerSec: StateFlow<Float> = localSlmProvider.lastTokensPerSec
 
     val logs = actionLogDao.observeRecentLogs()
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    val workflows: StateFlow<List<SavedWorkflowEntity>> = savedWorkflowDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     private val _isTestingApi = MutableStateFlow(false)
@@ -188,4 +199,88 @@ class MainViewModel @Inject constructor(
     fun getMemorySummaryMb(): Pair<Long, Long> = localSlmProvider.getMemorySummaryMb()
 
     fun clearLogs() = viewModelScope.launch { actionLogDao.clearAll() }
+
+    fun saveWorkflow(
+        name: String,
+        goal: String,
+        stepsJson: String = "[]",
+        useMacroReplay: Boolean = true,
+        scheduleType: String = SavedWorkflowEntity.SCHEDULE_NONE,
+        scheduleHour: Int = 9,
+        scheduleMinute: Int = 0,
+        intervalHours: Int = 24,
+        isEnabled: Boolean = true
+    ) {
+        val cleanName = name.trim()
+        val cleanGoal = goal.trim()
+        if (cleanName.isEmpty() || cleanGoal.isEmpty()) return
+        viewModelScope.launch {
+            val entity = SavedWorkflowEntity(
+                name = cleanName,
+                goal = cleanGoal,
+                stepsJson = stepsJson,
+                useMacroReplay = useMacroReplay,
+                scheduleType = scheduleType,
+                scheduleHour = scheduleHour.coerceIn(0, 23),
+                scheduleMinute = scheduleMinute.coerceIn(0, 59),
+                intervalHours = intervalHours.coerceIn(1, 168),
+                isEnabled = isEnabled
+            )
+            val id = savedWorkflowDao.insert(entity)
+            workflowScheduler.syncSchedule(entity.copy(id = id))
+        }
+    }
+
+    fun saveLastTaskAsWorkflow(
+        name: String,
+        useMacroReplay: Boolean = true,
+        scheduleType: String = SavedWorkflowEntity.SCHEDULE_NONE,
+        scheduleHour: Int = 9,
+        scheduleMinute: Int = 0,
+        intervalHours: Int = 24
+    ) {
+        val draft = orchestrator.lastWorkflowDraft.value ?: return
+        saveWorkflow(
+            name = name.ifBlank { draft.goal.take(32) },
+            goal = draft.goal,
+            stepsJson = WorkflowCodec.encodeSteps(draft.steps),
+            useMacroReplay = useMacroReplay,
+            scheduleType = scheduleType,
+            scheduleHour = scheduleHour,
+            scheduleMinute = scheduleMinute,
+            intervalHours = intervalHours
+        )
+        orchestrator.clearWorkflowDraft()
+    }
+
+    fun updateWorkflow(workflow: SavedWorkflowEntity) {
+        viewModelScope.launch {
+            savedWorkflowDao.update(workflow)
+            workflowScheduler.syncSchedule(workflow)
+        }
+    }
+
+    fun toggleWorkflowEnabled(workflow: SavedWorkflowEntity, enabled: Boolean) {
+        viewModelScope.launch {
+            val updated = workflow.copy(isEnabled = enabled)
+            savedWorkflowDao.setEnabled(workflow.id, enabled)
+            workflowScheduler.syncSchedule(updated)
+        }
+    }
+
+    fun deleteWorkflow(workflowId: Long) {
+        viewModelScope.launch {
+            workflowScheduler.cancelSchedule(workflowId)
+            savedWorkflowDao.deleteById(workflowId)
+        }
+    }
+
+    fun runWorkflow(workflow: SavedWorkflowEntity) {
+        if (isRunning.value) return
+        orchestrator.startWorkflow(workflow)
+    }
+
+    fun dismissWorkflowDraft() {
+        orchestrator.clearWorkflowDraft()
+    }
 }

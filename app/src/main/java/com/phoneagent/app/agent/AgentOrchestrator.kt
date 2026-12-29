@@ -8,13 +8,17 @@ import com.phoneagent.app.data.ActionLogDao
 import com.phoneagent.app.data.ActionLogEntity
 import com.phoneagent.app.data.ChatMessageDao
 import com.phoneagent.app.data.ChatMessageEntity
+import com.phoneagent.app.data.SavedWorkflowDao
+import com.phoneagent.app.data.SavedWorkflowEntity
 import com.phoneagent.app.data.SettingsRepository
 import com.phoneagent.app.data.VisionMode
+import com.phoneagent.app.data.WorkflowCodec
 import com.phoneagent.app.llm.AgentStepDecision
 import com.phoneagent.app.llm.HybridLlmRouter
 import com.phoneagent.app.llm.StrictActionParser
 import com.phoneagent.app.overlay.OverlayHudService
 import com.phoneagent.app.safety.SafetyGuardrail
+import com.phoneagent.app.safety.SensitiveDataRedactor
 import com.phoneagent.app.voice.VoiceManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +53,12 @@ data class ChatMessage(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+data class WorkflowDraft(
+    val goal: String,
+    val steps: List<AgentStepDecision>,
+    val completedAt: Long = System.currentTimeMillis()
+)
+
 @Singleton
 class AgentOrchestrator @Inject constructor(
     private val llmRouter: HybridLlmRouter,
@@ -57,6 +67,7 @@ class AgentOrchestrator @Inject constructor(
     private val settingsRepo: SettingsRepository,
     private val actionLogDao: ActionLogDao,
     private val chatMessageDao: ChatMessageDao,
+    private val savedWorkflowDao: SavedWorkflowDao,
     private val voiceManager: VoiceManager
 ) {
     private val orchestratorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -85,6 +96,9 @@ class AgentOrchestrator @Inject constructor(
 
     private val _trace = MutableStateFlow<List<TraceItem>>(emptyList())
     val trace: StateFlow<List<TraceItem>> = _trace
+
+    private val _lastWorkflowDraft = MutableStateFlow<WorkflowDraft?>(null)
+    val lastWorkflowDraft: StateFlow<WorkflowDraft?> = _lastWorkflowDraft
 
     val conversation: StateFlow<List<ChatMessage>> = chatMessageDao.observeAll()
         .map { entities ->
@@ -338,6 +352,7 @@ Safety Rule:
         OverlayHudService.onEmergencyStop = { stop() }
 
         val history = mutableListOf<String>()
+        val recordedSteps = mutableListOf<AgentStepDecision>()
         val approvedProtectedPackages = mutableSetOf<String>()
         var lastUiSignature = ""
         var sameUiCount = 0
@@ -528,6 +543,12 @@ Safety Rule:
                         ?: decision.thought.takeIf { it.isNotBlank() }
                         ?: if (isUz) "Vazifa bajarildi." else "Task completed."
                     val logAction = if (actionLower == "chat") "chat" else "done"
+                    if (logAction == "done" && recordedSteps.isNotEmpty()) {
+                        _lastWorkflowDraft.value = WorkflowDraft(
+                            goal = userGoal,
+                            steps = recordedSteps.toList()
+                        )
+                    }
                     recordStep(userGoal, step, decision.thought.ifBlank { doneText.take(120) }, logAction, "OK", usedVisionThisStep)
                     updateStatus(if (isUz) "Tayyor ✓" else "Done ✓")
                     return doneText
@@ -561,10 +582,19 @@ Safety Rule:
                 updateStatus("$step/$maxSteps • ${decision.action}")
                 val ok = executeDecision(service, decision)
                 val status = if (ok) "OK" else "FAILED"
+                if (ok) {
+                    sanitizeStepForMacro(decision)?.let { recordedSteps.add(it) }
+                }
                 history.add("Step $step: ${decision.action}(${decision.params}) -> $status")
                 recordStep(userGoal, step, decision.thought, decision.action, status, usedVisionThisStep)
 
                 if (service == null && ok && actionLower != "wait") {
+                    if (recordedSteps.isNotEmpty()) {
+                        _lastWorkflowDraft.value = WorkflowDraft(
+                            goal = userGoal,
+                            steps = recordedSteps.toList()
+                        )
+                    }
                     val directDone = decision.message?.takeIf { it.isNotBlank() }
                         ?: decision.thought.takeIf { it.isNotBlank() }
                         ?: if (isUz) "Bajarildi." else "Done."
@@ -589,6 +619,178 @@ Safety Rule:
             _isVisionActive.value = false
             _currentStep.value = 0
         }
+    }
+
+    fun clearWorkflowDraft() {
+        _lastWorkflowDraft.value = null
+    }
+
+    fun startWorkflow(workflow: SavedWorkflowEntity, onStarted: (() -> Unit)? = null) {
+        if (_isRunning.value) return
+        onStarted?.invoke()
+        activeJob = orchestratorScope.launch {
+            val result = runWorkflowNow(workflow)
+            _lastResult.value = result
+            val cfg = settingsRepo.settings.value
+            if (cfg.voiceOutputEnabled) {
+                voiceManager.speak(text = result, langCode = cfg.language)
+            }
+        }
+    }
+
+    suspend fun runWorkflowNow(workflow: SavedWorkflowEntity): String {
+        val label = "▶ ${workflow.name}"
+        chatMessageDao.insert(ChatMessageEntity(isUser = true, text = label))
+        if (workflow.id > 0L) {
+            savedWorkflowDao.markExecuted(workflow.id)
+        }
+
+        val steps = if (workflow.useMacroReplay) {
+            WorkflowCodec.decodeSteps(workflow.stepsJson)
+        } else {
+            emptyList()
+        }
+
+        val result = if (steps.isNotEmpty()) {
+            val replayOutcome = replayMacroSteps(workflow, steps)
+            if (replayOutcome != null) {
+                replayOutcome
+            } else {
+                // Macro replay hit a changed screen — fall back to autonomous LLM execution
+                val fallbackPrior = chatMessageDao.getRecent(limit = 4)
+                runTask(workflow.goal, fallbackPrior)
+            }
+        } else {
+            val priorContext = chatMessageDao.getRecent(limit = 4)
+            runTask(workflow.goal, priorContext)
+        }
+
+        val isErr = result.startsWith("AI Error") || result.startsWith("AI xatosi")
+        chatMessageDao.insert(
+            ChatMessageEntity(
+                isUser = false,
+                text = result,
+                isError = isErr,
+                stepsExecuted = _trace.value.count { it.action != "chat" && it.action != "done" }
+            )
+        )
+        return result
+    }
+
+    /**
+     * Replays recorded macro actions directly with zero LLM calls while preserving safety guardrails.
+     * Returns a final message if replay finished (or was cancelled/blocked), or null to trigger LLM fallback.
+     */
+    private suspend fun replayMacroSteps(
+        workflow: SavedWorkflowEntity,
+        steps: List<AgentStepDecision>
+    ): String? {
+        val cfg = settingsRepo.settings.value
+        val isUz = cfg.language == "uz"
+
+        stopRequested = false
+        _isRunning.value = true
+        _isVisionActive.value = false
+        _currentGoal.value = workflow.name
+        _currentStep.value = 0
+        _trace.value = emptyList()
+        OverlayHudService.onEmergencyStop = { stop() }
+
+        val approvedProtectedPackages = mutableSetOf<String>()
+        try {
+            for ((index, stepDecision) in steps.withIndex()) {
+                val stepNum = index + 1
+                if (stopRequested) {
+                    return if (isUz) "Ssenariy to'xtatildi." else "Workflow stopped."
+                }
+                _currentStep.value = stepNum
+
+                val service = AgentAccessibilityService.instance
+                val actionLower = stepDecision.action.lowercase()
+                if (service == null && requiresAccessibilityService(actionLower)) {
+                    return null // let runTask report setup message or handle fallback
+                }
+
+                if (service != null && cfg.protectBankingApps) {
+                    val pkg = AgentAccessibilityService.currentPackage.value
+                    if (pkg.isNotBlank() &&
+                        pkg !in approvedProtectedPackages &&
+                        safetyGuardrail.isProtectedPackage(pkg, cfg.protectedPackages.toSet())
+                    ) {
+                        val promptDesc = if (isUz) {
+                            "Himoyalangan ilova ($pkg) ochiq. '${workflow.name}' ssenariysiga ruxsat berasizmi?"
+                        } else {
+                            "Protected app ($pkg) is open. Allow workflow '${workflow.name}' to continue?"
+                        }
+                        if (!safetyGuardrail.requestUserApproval(promptDesc)) {
+                            recordStep(workflow.name, stepNum, "Blocked protected app: $pkg", "protected_app", "BLOCKED")
+                            return if (isUz) "Xavfsizlik sababli bloklandi ($pkg)." else "Blocked for safety ($pkg)."
+                        }
+                        approvedProtectedPackages.add(pkg)
+                    }
+                }
+
+                if (cfg.safetyConfirmEnabled &&
+                    safetyGuardrail.isSensitiveAction(stepDecision.thought, stepDecision.params.toString(), stepDecision.requiresConfirmation)
+                ) {
+                    val approved = safetyGuardrail.requestUserApproval("${workflow.name}: ${stepDecision.action}")
+                    if (!approved) {
+                        recordStep(workflow.name, stepNum, stepDecision.thought, stepDecision.action, "CANCELLED")
+                        return if (isUz) "Ssenariy bekor qilindi." else "Workflow cancelled by user."
+                    }
+                }
+
+                updateStatus(
+                    if (isUz) "Makro $stepNum/${steps.size} • ${stepDecision.action}"
+                    else "Macro $stepNum/${steps.size} • ${stepDecision.action}"
+                )
+                val ok = executeDecision(service, stepDecision)
+                recordStep(
+                    goal = workflow.name,
+                    step = stepNum,
+                    thought = "Macro: ${stepDecision.thought}".trim(),
+                    action = stepDecision.action,
+                    status = if (ok) "OK" else "FAILED"
+                )
+                if (!ok) {
+                    updateStatus(
+                        if (isUz) "Makro o'xshamadi • AI ga o'tilmoqda..."
+                        else "Macro step failed • Falling back to AI..."
+                    )
+                    return null
+                }
+                if (index < steps.lastIndex) {
+                    delay(cfg.stepDelayMs.toLong())
+                }
+            }
+            updateStatus(if (isUz) "Ssenariy tayyor ✓" else "Workflow done ✓")
+            return if (isUz) {
+                "✓ '${workflow.name}' ssenariysi ${steps.size} qadamda bajarildi (0 AI chaqiruv)."
+            } else {
+                "✓ Workflow '${workflow.name}' completed in ${steps.size} steps (0 AI calls)."
+            }
+        } catch (_: CancellationException) {
+            updateStatus(if (isUz) "To'xtatildi" else "Cancelled")
+            return if (isUz) "To'xtatildi." else "Cancelled."
+        } finally {
+            _isRunning.value = false
+            _isVisionActive.value = false
+            _currentStep.value = 0
+        }
+    }
+
+    internal fun sanitizeStepForMacro(decision: AgentStepDecision): AgentStepDecision? {
+        val actionLower = decision.action.lowercase()
+        if (actionLower in setOf("done", "chat", "error", "parse_error")) return null
+        val textParam = decision.stringParam("text")
+        if (textParam != null) {
+            val redacted = SensitiveDataRedactor.redact(textParam, isPasswordField = false, enabled = true)
+            if (redacted != textParam) return null
+        }
+        val thoughtLower = decision.thought.lowercase()
+        val sensitiveKeywords = listOf("password", "parol", "otp", "cvv", "pin code", "karta raqam")
+        if (sensitiveKeywords.any { thoughtLower.contains(it) }) return null
+        return decision
     }
 
     private fun userGoalMentionsScreen(goal: String): Boolean {
