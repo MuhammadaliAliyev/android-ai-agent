@@ -148,8 +148,8 @@ internal fun EmptyAssistantWelcome(
         ) {
             Column(Modifier.padding(16.dp)) {
                 Text(
-                    text = if (isUz) "Salom! Men PhoneAgent AI v4.5 yordamchisiman ✦"
-                    else "Hello! I'm PhoneAgent AI v4.5 ✦",
+                    text = if (isUz) "Salom! Men PhoneAgent AI v4.6 yordamchisiman ✦"
+                    else "Hello! I'm PhoneAgent AI v4.6 ✦",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -240,12 +240,41 @@ internal fun EmptyAssistantWelcome(
     }
 }
 
+@Composable
+internal fun QuickTextTemplatesRow(
+    isUz: Boolean,
+    onSelectTemplate: (com.phoneagent.app.data.QuickTextTemplate) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        com.phoneagent.app.data.QuickTextTemplate.entries.forEach { tpl ->
+            AssistChip(
+                onClick = { onSelectTemplate(tpl) },
+                label = {
+                    Text(
+                        text = tpl.chipLabel(isUz),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                },
+                modifier = Modifier.testTag("template_chip_${tpl.id}")
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun QuickPromptsSheetContent(
     isUz: Boolean,
     customCommands: List<String>,
     onSelectPrompt: (String) -> Unit,
+    onSelectTextTemplate: (com.phoneagent.app.data.QuickTextTemplate) -> Unit = {},
     onAddCustomPrompt: (String) -> Unit,
     onRemoveCustomPrompt: (String) -> Unit
 ) {
@@ -260,10 +289,27 @@ internal fun QuickPromptsSheetContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = if (isUz) "⚡ Tezkor buyruqlar va shablonlar" else "⚡ Quick Prompts & Shortcuts",
+            text = if (isUz) "⚡ Tezkor buyruqlar va shablonlar" else "⚡ Quick Prompts & Templates",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
+
+        Text(
+            text = if (isUz) "✨ Matn shablonlari (1 bosishda)" else "✨ 1-Tap Text Helpers",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            com.phoneagent.app.data.QuickTextTemplate.entries.forEach { tpl ->
+                AssistChip(
+                    onClick = { onSelectTextTemplate(tpl) },
+                    label = { Text(tpl.chipLabel(isUz)) }
+                )
+            }
+        }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(

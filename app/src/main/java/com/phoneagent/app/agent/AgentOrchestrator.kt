@@ -466,6 +466,136 @@ Return ONLY valid JSON: {"thought":"screen analysis","action":"chat","params":{}
         }
     }
 
+    /**
+     * 1-Tap Notification Digest ("🔔 Xabarlar"): reads the bounded in-memory NotificationStore
+     * on demand (zero background battery drain) and summarizes recent notifications + reply ideas.
+     */
+    fun startNotificationDigest(listenerEnabled: Boolean = true) {
+        if (_isRunning.value) return
+        activeJob = orchestratorScope.launch {
+            val cfg = settingsRepo.settings.value
+            val isUz = cfg.language == "uz"
+            val threadId = settingsRepo.activeThreadId.value
+            val notifications = NotificationStore.query(limit = 15)
+
+            if (notifications.isEmpty()) {
+                val emptyReply = when {
+                    !listenerEnabled -> if (isUz) {
+                        "🔔 Bildirishnomalarni o'qish ruxsati hali yoqilmagan. **Ruxsatlar** bo'limidan \"Bildirishnomalarga kirish\"ni yoqing."
+                    } else {
+                        "🔔 Notification access isn't enabled yet. Turn on Notification Access in the **Setup** tab."
+                    }
+                    else -> if (isUz) {
+                        "🔔 Hozircha yangi bildirishnomalar yo'q."
+                    } else {
+                        "🔔 No recent unread notifications right now."
+                    }
+                }
+                chatMessageDao.insert(
+                    ChatMessageEntity(
+                        isUser = false,
+                        text = emptyReply,
+                        isError = false,
+                        stepsExecuted = 0,
+                        threadId = threadId
+                    )
+                )
+                settingsRepo.touchThread(threadId)
+                return@launch
+            }
+
+            val userLabel = if (isUz) {
+                "🔔 Bildirishnomalar xulosasi (${notifications.size} ta)"
+            } else {
+                "🔔 Notification Digest (${notifications.size})"
+            }
+            chatMessageDao.insert(
+                ChatMessageEntity(isUser = true, text = userLabel, threadId = threadId)
+            )
+            settingsRepo.touchThread(threadId, firstUserMessage = userLabel)
+
+            val summary = summarizeNotifications(notifications)
+            _lastResult.value = summary
+            chatMessageDao.insert(
+                ChatMessageEntity(
+                    isUser = false,
+                    text = summary,
+                    isError = summary.startsWith("AI Error") || summary.startsWith("AI xatosi"),
+                    stepsExecuted = 0,
+                    threadId = threadId
+                )
+            )
+            settingsRepo.touchThread(threadId)
+
+            if (settingsRepo.settings.value.voiceOutputEnabled) {
+                voiceManager.speak(summary, settingsRepo.settings.value.language)
+            }
+        }
+    }
+
+    suspend fun summarizeNotifications(notifications: List<com.phoneagent.app.system.CapturedNotification>): String {
+        val cfg = settingsRepo.settings.value
+        val isUz = cfg.language == "uz"
+        stopRequested = false
+        _isRunning.value = true
+        _isVisionActive.value = false
+        _streamingReply.value = ""
+        _currentGoal.value = if (isUz) "Bildirishnomalar xulosasi" else "Notification Digest"
+        _currentStep.value = 1
+        _trace.value = emptyList()
+
+        try {
+            updateStatus(if (isUz) "🔔 Xabarlar tahlil qilinmoqda..." else "🔔 Summarizing notifications...")
+            val replyLang = if (isUz) "Uzbek (O'zbek tili)" else "English"
+            val memoryNote = buildMemoryContextBlock()
+            val digestPrompt = com.phoneagent.app.data.SmartAssistantHelpers.buildNotificationDigestPrompt(
+                notifications = notifications,
+                isUz = isUz
+            )
+            val provider = llmRouter.activeProvider(1, requiresVision = false)
+
+            if (cfg.streamingChatEnabled && provider is com.phoneagent.app.llm.CloudApiProvider) {
+                val sys = "You are PhoneAgent AI summarizing the user's phone notifications clearly and concisely in $replyLang. " +
+                    "Use clean Markdown bullets. Do NOT output JSON.$memoryNote"
+                val streamRes = provider.streamChatReply(
+                    systemPrompt = sys,
+                    userPrompt = digestPrompt,
+                    onPartialText = { partial ->
+                        if (!stopRequested) _streamingReply.value = partial
+                    }
+                )
+                val streamed = streamRes.getOrNull()?.trim().orEmpty()
+                if (streamed.isNotBlank()) {
+                    _streamingReply.value = ""
+                    recordStep(_currentGoal.value, 1, "Notification digest (${notifications.size})", "chat", "SUCCESS")
+                    updateStatus(if (isUz) "Tayyor" else "Ready")
+                    return streamed
+                }
+                _streamingReply.value = ""
+            }
+
+            val jsonSys = """
+You are PhoneAgent AI summarizing the user's phone notifications clearly and concisely in $replyLang.
+DO NOT perform any phone taps or actions.
+Return ONLY valid JSON: {"thought":"notification digest","action":"chat","params":{},"requires_confirmation":false,"is_done":true,"message":"<your concise Markdown digest in $replyLang>"}$memoryNote
+""".trimIndent()
+            val rawRes = provider.generateNextAction(jsonSys, digestPrompt, null)
+            val raw = rawRes.getOrElse { err ->
+                return if (isUz) "AI xatosi: ${err.message}" else "AI Error: ${err.message}"
+            }
+            val parsed = StrictActionParser.parseOrChatFallback(raw)
+            val answer = parsed.getOrNull()?.message?.trim().orEmpty().ifBlank { raw.trim() }
+            recordStep(_currentGoal.value, 1, "Notification digest (${notifications.size})", "chat", "SUCCESS")
+            updateStatus(if (isUz) "Tayyor" else "Ready")
+            return answer
+        } finally {
+            _isRunning.value = false
+            _isVisionActive.value = false
+            _currentStep.value = 0
+            _streamingReply.value = ""
+        }
+    }
+
     fun clearConversation() {
         val threadId = settingsRepo.activeThreadId.value
         orchestratorScope.launch {

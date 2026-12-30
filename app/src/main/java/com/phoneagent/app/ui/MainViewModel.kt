@@ -107,12 +107,40 @@ class MainViewModel @Inject constructor(
     private val _sharedInputText = MutableStateFlow<String?>(null)
     val sharedInputText: StateFlow<String?> = _sharedInputText
 
+    val recentNotifications: StateFlow<List<com.phoneagent.app.system.CapturedNotification>> =
+        com.phoneagent.app.system.NotificationStore.recent
+
+    private val _pendingMemorySuggestion = MutableStateFlow<com.phoneagent.app.data.MemorySuggestion?>(null)
+    val pendingMemorySuggestion: StateFlow<com.phoneagent.app.data.MemorySuggestion?> = _pendingMemorySuggestion
+
     fun submitGoal(goal: String) {
         val attachment = _pendingAttachment.value
         if ((goal.isBlank() && attachment == null) || isRunning.value) return
         _pendingAttachment.value = null
         _attachmentError.value = null
+        val candidate = com.phoneagent.app.data.SmartAssistantHelpers.detectMemoryCandidate(
+            userMessage = goal,
+            existingMemories = userMemories.value
+        )
+        if (candidate != null) {
+            _pendingMemorySuggestion.value = candidate
+        }
         orchestrator.startTask(goal, attachment = attachment)
+    }
+
+    fun acceptMemorySuggestion(): Boolean {
+        val s = _pendingMemorySuggestion.value ?: return false
+        _pendingMemorySuggestion.value = null
+        return settingsRepo.addUserMemory(s.fact, s.category) != null
+    }
+
+    fun dismissMemorySuggestion() {
+        _pendingMemorySuggestion.value = null
+    }
+
+    fun startNotificationDigest(listenerEnabled: Boolean = true) {
+        if (isRunning.value) return
+        orchestrator.startNotificationDigest(listenerEnabled)
     }
 
     fun attachFromUri(context: android.content.Context, uri: android.net.Uri) {
@@ -349,7 +377,7 @@ class MainViewModel @Inject constructor(
     private val _updateCheckError = MutableStateFlow<String?>(null)
     val updateCheckError: StateFlow<String?> = _updateCheckError
 
-    fun checkForAppUpdate(currentVersion: String = "4.5.0") {
+    fun checkForAppUpdate(currentVersion: String = "4.6.0") {
         if (_isCheckingUpdate.value) return
         viewModelScope.launch {
             _isCheckingUpdate.value = true

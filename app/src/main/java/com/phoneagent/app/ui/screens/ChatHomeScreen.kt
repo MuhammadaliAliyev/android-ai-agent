@@ -169,6 +169,8 @@ fun ChatHomeScreen(
     val attachmentError by vm.attachmentError.collectAsState()
     val sharedInputText by vm.sharedInputText.collectAsState()
     val pendingConfirmation by vm.pendingConfirmation.collectAsState()
+    val recentNotifications by vm.recentNotifications.collectAsState()
+    val pendingMemorySuggestion by vm.pendingMemorySuggestion.collectAsState()
 
     val isListening by vm.voiceManager.isListening.collectAsState()
     val isTranscribing by vm.voiceManager.isTranscribing.collectAsState()
@@ -190,6 +192,7 @@ fun ChatHomeScreen(
     var showThreadsMemorySheet by remember { mutableStateOf(false) }
     var showChatSearchSheet by remember { mutableStateOf(false) }
     var showExportChatDialog by remember { mutableStateOf(false) }
+    var showNotifAccessDialog by remember { mutableStateOf(false) }
     var editingUserMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editingUserText by remember { mutableStateOf("") }
     var copiedMsgId by remember { mutableStateOf<Long?>(null) }
@@ -465,6 +468,35 @@ fun ChatHomeScreen(
         )
     }
 
+    // Notification Access Setup Helper Dialog (v4.6)
+    if (showNotifAccessDialog) {
+        AlertDialog(
+            onDismissRequest = { showNotifAccessDialog = false },
+            title = { Text(if (isUz) "🔔 Bildirishnomalarga kirish" else "🔔 Notification Access") },
+            text = {
+                Text(
+                    if (isUz) "O'qilmagan xabarlarni 1 bosishda xulosalash uchun Ruxsatlar bo'limidan \"Bildirishnomalarga kirish\"ni yoqing."
+                    else "Enable Notification Access in Setup to summarize unread messages with 1 tap."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showNotifAccessDialog = false
+                        onNavigateToTab(1)
+                    }
+                ) {
+                    Text(if (isUz) "Ruxsatni yoqish" else "Open Setup")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showNotifAccessDialog = false }) {
+                    Text(if (isUz) "Bekor qilish" else "Cancel")
+                }
+            }
+        )
+    }
+
     // Anytime Quick Prompts Bottom Sheet
     if (showQuickPromptsSheet) {
         ModalBottomSheet(onDismissRequest = { showQuickPromptsSheet = false }) {
@@ -474,6 +506,16 @@ fun ChatHomeScreen(
                 onSelectPrompt = { prompt ->
                     showQuickPromptsSheet = false
                     dispatchGoal(prompt)
+                },
+                onSelectTextTemplate = { tpl ->
+                    showQuickPromptsSheet = false
+                    if (input.isNotBlank()) {
+                        val wrapped = tpl.wrapInput(input, isUz)
+                        input = ""
+                        dispatchGoal(wrapped)
+                    } else {
+                        input = tpl.emptyStarter(isUz)
+                    }
                 },
                 onAddCustomPrompt = { newCmd -> vm.addQuickCommand(newCmd) },
                 onRemoveCustomPrompt = { cmd -> vm.removeQuickCommand(cmd) }
@@ -610,7 +652,7 @@ fun ChatHomeScreen(
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
                     !activeThreadTitle.isNullOrBlank() && chatThreads.size > 1 -> "💬 $activeThreadTitle"
-                    else -> if (isUz) "v4.5 • Tezkor Chat & Qidiruv" else "v4.5 • Smart Chat & Search"
+                    else -> if (isUz) "v4.6 • Aqlli Shablonlar & Xabarlar" else "v4.6 • Quick Helpers & Digest"
                 }
                 Text(
                     text = subtitle,
@@ -767,6 +809,30 @@ fun ChatHomeScreen(
                     )
                 },
                 modifier = Modifier.testTag("quick_tuning_chip")
+            )
+
+            // 1-tap Notification Digest chip ("🔔 Xabarlar") — runs on demand with zero battery drain (v4.6)
+            val notifCount = recentNotifications.size
+            AssistChip(
+                onClick = {
+                    val enabled = com.phoneagent.app.system.NotificationStore.isListenerEnabledInSettings(context)
+                    if (!enabled && notifCount == 0) {
+                        showNotifAccessDialog = true
+                    } else {
+                        vm.startNotificationDigest(listenerEnabled = enabled)
+                    }
+                },
+                enabled = !isRunning,
+                label = {
+                    val lbl = when {
+                        notifCount > 0 && isUz -> "🔔 Xabarlar ($notifCount)"
+                        notifCount > 0 -> "🔔 Digest ($notifCount)"
+                        isUz -> "🔔 Xabarlar"
+                        else -> "🔔 Digest"
+                    }
+                    Text(lbl, style = MaterialTheme.typography.labelMedium)
+                },
+                modifier = Modifier.testTag("notification_digest_chip")
             )
 
             // 1-tap Export Chat chip when conversation has messages (v4.5)
@@ -1097,6 +1163,79 @@ fun ChatHomeScreen(
                     }
                 }
             }
+        }
+
+        // One-Tap Save to Memory Suggestion Banner (v4.6)
+        pendingMemorySuggestion?.let { suggestion ->
+            if (!isRunning) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                        .testTag("memory_suggestion_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = if (isUz) "💾 Xotiraga saqlash?" else "💾 Save to memory?",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                            Text(
+                                text = suggestion.fact,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        TextButton(
+                            onClick = {
+                                if (vm.acceptMemorySuggestion()) {
+                                    Toast.makeText(
+                                        context,
+                                        if (isUz) "💾 Xotiraga saqlandi" else "💾 Saved to memory",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            modifier = Modifier.testTag("accept_memory_suggestion_button")
+                        ) {
+                            Text(if (isUz) "Saqlash" else "Save")
+                        }
+                        IconButton(
+                            onClick = { vm.dismissMemorySuggestion() },
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = if (isUz) "Yopish" else "Dismiss",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Contextual 1-Tap Text Templates Row when typing/pasting text (v4.6)
+        if (input.trim().length >= 3 && !isRunning && !isListening && !isTranscribing && pendingAttachment == null) {
+            QuickTextTemplatesRow(
+                isUz = isUz,
+                onSelectTemplate = { tpl ->
+                    val wrapped = tpl.wrapInput(input, isUz)
+                    input = ""
+                    dispatchGoal(wrapped)
+                },
+                modifier = Modifier.padding(bottom = 6.dp)
+            )
         }
 
         // Pending Attachment / Loading / Error Strip (v4.3)
