@@ -63,6 +63,7 @@ data class AgentSettings(
     val baseUrl: String = "https://openrouter.ai/api/v1",
     val cloudModelName: String = "gemini-2.5-flash",
     val streamingChatEnabled: Boolean = true,
+    val webSearchEnabled: Boolean = true,
     val fallbackEnabled: Boolean = false,
     val fallbackProvider: CloudProviderType = CloudProviderType.OPENAI_COMPATIBLE,
     val fallbackApiKey: String = "",
@@ -371,6 +372,7 @@ class SettingsRepository(
             baseUrl = prefs.getString("base_url", "https://openrouter.ai/api/v1") ?: "https://openrouter.ai/api/v1",
             cloudModelName = prefs.getString("cloud_model", "gemini-2.5-flash") ?: "gemini-2.5-flash",
             streamingChatEnabled = prefs.getBoolean("streaming_chat_enabled", true),
+            webSearchEnabled = prefs.getBoolean("web_search_enabled", true),
             fallbackEnabled = prefs.getBoolean("fallback_enabled", false),
             fallbackProvider = runCatching {
                 CloudProviderType.valueOf(
@@ -427,6 +429,7 @@ class SettingsRepository(
             .putString("base_url", updated.baseUrl)
             .putString("cloud_model", updated.cloudModelName)
             .putBoolean("streaming_chat_enabled", updated.streamingChatEnabled)
+            .putBoolean("web_search_enabled", updated.webSearchEnabled)
             .putBoolean("fallback_enabled", updated.fallbackEnabled)
             .putString("fallback_provider", updated.fallbackProvider.name)
             .putString("fallback_api_key", updated.fallbackApiKey)

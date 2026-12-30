@@ -167,7 +167,7 @@ $visionNote$memoryNote
 Always reply naturally in $replyLang.
 
 Return a valid JSON object matching this schema:
-{"thought":"short reasoning","action":"chat|tap|tap_coordinates|long_press|input_text|clear_text|paste_text|press_enter|scroll|swipe|global_action|open_app|open_settings|flashlight|volume|set_alarm|set_timer|add_calendar_event|open_url|share_text|get_clipboard|search_contacts|dial|open_sms|read_notifications|reply_notification|set_clipboard|wait|done","params":{},"requires_confirmation":false,"is_done":false,"message":"reply to user"}
+{"thought":"short reasoning","action":"chat|tap|tap_coordinates|long_press|input_text|clear_text|paste_text|press_enter|scroll|swipe|global_action|open_app|open_settings|flashlight|volume|set_alarm|set_timer|add_calendar_event|open_url|share_text|get_clipboard|search_contacts|web_search|fetch_webpage|exchange_rate|dial|open_sms|read_notifications|reply_notification|set_clipboard|wait|done","params":{},"requires_confirmation":false,"is_done":false,"message":"reply to user"}
 
 CRITICAL CONVERSATION RULE:
 - If the user is greeting you, chatting casually, asking a general knowledge question, asking for advice/translation/coding/explanations, or anything that does NOT require operating apps on the phone:
@@ -195,6 +195,9 @@ Device control action params (prefer direct system tools over UI tapping wheneve
 - share_text: {"text": "Message to share", "subject": "Optional title"}
 - get_clipboard: {} (reads current clipboard text safely into next step context)
 - search_contacts: {"query": "Name"} (looks up contact phone numbers or opens Contacts)
+- web_search: {"query": "latest news or facts"} (searches the web without opening browser; result returned in next step)
+- fetch_webpage: {"url": "https://example.com/article"} (fetches readable text from a public URL to summarize/translate)
+- exchange_rate: {"base": "USD", "target": "UZS"} (fetches live currency exchange rate)
 - dial: {"phone": "+998901234567"}
 - open_sms: {"phone": "+998901234567", "body": "Text"}
 - read_notifications: {"app": "Telegram", "limit": 5} (app optional; returns redacted recent notifications without opening apps)
@@ -849,6 +852,62 @@ Return ONLY valid JSON: {"thought":"attachment analysis","action":"chat","params
                     lastActionName = actionLower
                     history.add("Step $step: search_contacts($query) -> OK")
                     recordStep(userGoal, step, decision.thought.ifBlank { "Search contacts: $query" }, actionLower, "OK", usedVisionThisStep)
+                    continue
+                }
+
+                if (actionLower == "web_search") {
+                    val query = decision.stringParam("query") ?: decision.stringParam("q") ?: userGoal
+                    updateStatus(if (isUz) "🌐 Internetdan qidirilmoqda..." else "🌐 Searching web...")
+                    val searchText = if (!cfg.webSearchEnabled) {
+                        "Web search is currently disabled in Settings."
+                    } else {
+                        com.phoneagent.app.system.LiveWebTools.searchWeb(query)
+                            .getOrElse { "Web search error: ${it.message}" }
+                    }
+                    lastToolOutput = "Web Search ($query):\n$searchText"
+                    lastActionName = actionLower
+                    history.add("Step $step: web_search($query) -> OK")
+                    recordStep(userGoal, step, decision.thought.ifBlank { "Web search: $query" }, actionLower, "OK", usedVisionThisStep)
+                    continue
+                }
+
+                if (actionLower == "fetch_webpage") {
+                    val targetUrl = decision.stringParam("url") ?: ""
+                    updateStatus(if (isUz) "🌐 Sahifa o'qilmoqda..." else "🌐 Reading webpage...")
+                    val pageText = if (!cfg.webSearchEnabled) {
+                        "Web access is currently disabled in Settings."
+                    } else {
+                        com.phoneagent.app.system.LiveWebTools.fetchWebpage(
+                            rawUrl = targetUrl,
+                            redactSensitiveData = cfg.redactSensitiveData
+                        ).fold(
+                            onSuccess = { page ->
+                                buildString {
+                                    if (page.title.isNotBlank()) appendLine("Title: ${page.title}")
+                                    appendLine("URL: ${page.url}")
+                                    appendLine(page.content)
+                                }
+                            },
+                            onFailure = { "Webpage fetch error: ${it.message}" }
+                        )
+                    }
+                    lastToolOutput = pageText
+                    lastActionName = actionLower
+                    history.add("Step $step: fetch_webpage($targetUrl) -> OK")
+                    recordStep(userGoal, step, decision.thought.ifBlank { "Fetch webpage: $targetUrl" }, actionLower, "OK", usedVisionThisStep)
+                    continue
+                }
+
+                if (actionLower == "exchange_rate") {
+                    val base = decision.stringParam("base") ?: decision.stringParam("from") ?: "USD"
+                    val target = decision.stringParam("target") ?: decision.stringParam("to") ?: "UZS"
+                    updateStatus(if (isUz) "💱 Valyuta kursi olinmoqda..." else "💱 Fetching exchange rate...")
+                    val rateText = com.phoneagent.app.system.LiveWebTools.fetchExchangeRate(base, target)
+                        .getOrElse { "Exchange rate error: ${it.message}" }
+                    lastToolOutput = "Live Exchange Rate: $rateText"
+                    lastActionName = actionLower
+                    history.add("Step $step: exchange_rate($base->$target) -> OK")
+                    recordStep(userGoal, step, decision.thought.ifBlank { "Exchange rate $base/$target" }, actionLower, "OK", usedVisionThisStep)
                     continue
                 }
 

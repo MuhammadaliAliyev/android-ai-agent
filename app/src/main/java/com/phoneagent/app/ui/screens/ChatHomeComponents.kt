@@ -420,6 +420,14 @@ internal fun QuickTuningSheetContent(
             )
         }
 
+        SettingSwitchRow(
+            title = if (isUz) "🌐 Jonli Internet Qidiruv" else "🌐 Live Web Search",
+            subtitle = if (isUz) "Google Search Grounding va veb-sahifa xulosasi"
+            else "Google Search grounding and live webpage reader",
+            checked = settings.webSearchEnabled,
+            onCheckedChange = { enabled -> onUpdate { it.copy(webSearchEnabled = enabled) } }
+        )
+
         Spacer(Modifier.height(16.dp))
     }
 }

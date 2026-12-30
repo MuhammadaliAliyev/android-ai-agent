@@ -846,6 +846,17 @@ fun SettingsScreen(vm: MainViewModel) {
                     switchTag = "streaming_chat_switch"
                 )
 
+                SettingSwitchRow(
+                    title = if (isUz) "Jonli Internet Qidiruv (Google / Web)" else "Live Web Search & Grounding",
+                    subtitle = if (isUz) "Yangiliklar, ob-havo, valyuta kursi va havolalarni real vaqtda internetdan o'qish"
+                    else "Enable real-time Google Search grounding, webpage summaries, and live rates",
+                    checked = settings.webSearchEnabled,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(webSearchEnabled = checked) }
+                    },
+                    switchTag = "web_search_switch"
+                )
+
                 val tempFormatted = String.format(Locale.US, "%.2f", settings.temperature)
                 Text(
                     text = "AI Temperature: $tempFormatted",
@@ -1328,7 +1339,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     fontWeight = FontWeight.Bold
                 )
                 Button(
-                    onClick = { vm.checkForAppUpdate("4.3.0") },
+                    onClick = { vm.checkForAppUpdate("4.4.0") },
                     enabled = !isCheckingUpdate,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1391,7 +1402,7 @@ fun SettingsScreen(vm: MainViewModel) {
         }
 
         Text(
-            text = "PhoneAgent AI v4.3.0",
+            text = "PhoneAgent AI v4.4.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)

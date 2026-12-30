@@ -479,7 +479,7 @@ fun ChatHomeScreen(
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
                     !activeThreadTitle.isNullOrBlank() && chatThreads.size > 1 -> "💬 $activeThreadTitle"
-                    else -> if (isUz) "v4.3 • Fayl, PDF & Markdown Chat" else "v4.3 • Files, PDF & Markdown Chat"
+                    else -> if (isUz) "v4.4 • Jonli Web & Search AI" else "v4.4 • Live Web & Search AI"
                 }
                 Text(
                     text = subtitle,

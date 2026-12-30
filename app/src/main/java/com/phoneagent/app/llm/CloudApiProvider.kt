@@ -320,58 +320,82 @@ class CloudApiProvider @Inject constructor(
         onPartialText: (String) -> Unit
     ): String {
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse&key=$apiKey"
-        val bodyJson = buildJsonObject {
-            put("systemInstruction", buildJsonObject {
-                put("parts", buildJsonArray {
-                    add(buildJsonObject { put("text", JsonPrimitive(systemPrompt)) })
-                })
-            })
-            put("contents", buildJsonArray {
-                add(buildJsonObject {
-                    put("role", JsonPrimitive("user"))
-                    put("parts", buildJsonArray {
-                        add(buildJsonObject { put("text", JsonPrimitive(userPrompt)) })
-                    })
-                })
-            })
-            put("generationConfig", buildJsonObject {
-                put("temperature", JsonPrimitive(temperature))
-            })
-        }.toString()
+        val enableSearch = settingsRepo.settings.value.webSearchEnabled
+        val bodyJson = buildGeminiStreamBodyJson(
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            temperature = temperature,
+            enableWebSearch = enableSearch
+        )
 
         val req = Request.Builder().url(url).post(bodyJson.toRequestBody(mediaType)).build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
                 val errBody = resp.body?.string().orEmpty()
+                // Automatic retry without google_search tool if a preview/older model rejects Search Grounding
+                if (enableSearch && resp.code == 400) {
+                    val plainBody = buildGeminiStreamBodyJson(
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        temperature = temperature,
+                        enableWebSearch = false
+                    )
+                    val retryReq = Request.Builder().url(url).post(plainBody.toRequestBody(mediaType)).build()
+                    client.newCall(retryReq).execute().use { retryResp ->
+                        if (!retryResp.isSuccessful) {
+                            error("Gemini Stream (${retryResp.code}): ${retryResp.body?.string().orEmpty().take(240)}")
+                        }
+                        return consumeGeminiSseStream(retryResp, usedFallback, onPartialText)
+                    }
+                }
                 error("Gemini Stream (${resp.code}): ${errBody.take(240)}")
             }
-            val source = resp.body?.charStream()?.buffered() ?: error("Empty Gemini stream")
-            val acc = StringBuilder()
-            var promptTokens = 0L
-            var completionTokens = 0L
-
-            source.forEachLine { line ->
-                val trimmed = line.trim()
-                if (!trimmed.startsWith("data:")) return@forEachLine
-                val payload = trimmed.removePrefix("data:").trim()
-                if (payload.isEmpty() || payload == "[DONE]") return@forEachLine
-                val parsed = parseGeminiSseChunk(payload, json)
-                if (parsed.textDelta.isNotEmpty()) {
-                    acc.append(parsed.textDelta)
-                    onPartialText(acc.toString())
-                }
-                if (parsed.promptTokens > 0L) promptTokens = parsed.promptTokens
-                if (parsed.completionTokens > 0L) completionTokens = parsed.completionTokens
-            }
-
-            settingsRepo.recordApiUsage(
-                promptTokens = promptTokens,
-                completionTokens = completionTokens,
-                usedVision = false,
-                usedFallback = usedFallback
-            )
-            return acc.toString().trim()
+            return consumeGeminiSseStream(resp, usedFallback, onPartialText)
         }
+    }
+
+    private fun consumeGeminiSseStream(
+        resp: okhttp3.Response,
+        usedFallback: Boolean,
+        onPartialText: (String) -> Unit
+    ): String {
+        val source = resp.body?.charStream()?.buffered() ?: error("Empty Gemini stream")
+        val acc = StringBuilder()
+        val groundingSources = LinkedHashSet<Pair<String, String>>()
+        var promptTokens = 0L
+        var completionTokens = 0L
+
+        source.forEachLine { line ->
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("data:")) return@forEachLine
+            val payload = trimmed.removePrefix("data:").trim()
+            if (payload.isEmpty() || payload == "[DONE]") return@forEachLine
+            val parsed = parseGeminiSseChunk(payload, json)
+            if (parsed.textDelta.isNotEmpty()) {
+                acc.append(parsed.textDelta)
+                onPartialText(acc.toString())
+            }
+            if (parsed.groundingSources.isNotEmpty()) {
+                groundingSources.addAll(parsed.groundingSources)
+            }
+            if (parsed.promptTokens > 0L) promptTokens = parsed.promptTokens
+            if (parsed.completionTokens > 0L) completionTokens = parsed.completionTokens
+        }
+
+        settingsRepo.recordApiUsage(
+            promptTokens = promptTokens,
+            completionTokens = completionTokens,
+            usedVision = false,
+            usedFallback = usedFallback
+        )
+        val mainText = acc.toString().trim()
+        if (mainText.isBlank() || groundingSources.isEmpty()) return mainText
+        val isUz = settingsRepo.settings.value.language == "uz"
+        val header = if (isUz) "\n\n### 🌐 Manbalar" else "\n\n### 🌐 Sources"
+        val sourcesBlock = groundingSources.take(4).joinToString("\n") { (title, uri) ->
+            "- **${title.ifBlank { uri }}** — $uri"
+        }
+        return "$mainText$header\n$sourcesBlock"
     }
 
     private fun callOpenAiWithVisionFallback(
@@ -531,10 +555,42 @@ class CloudApiProvider @Inject constructor(
     internal data class SseChunk(
         val textDelta: String,
         val promptTokens: Long = 0L,
-        val completionTokens: Long = 0L
+        val completionTokens: Long = 0L,
+        val groundingSources: List<Pair<String, String>> = emptyList()
     )
 
     companion object {
+        fun buildGeminiStreamBodyJson(
+            systemPrompt: String,
+            userPrompt: String,
+            temperature: Float,
+            enableWebSearch: Boolean
+        ): String = buildJsonObject {
+            put("systemInstruction", buildJsonObject {
+                put("parts", buildJsonArray {
+                    add(buildJsonObject { put("text", JsonPrimitive(systemPrompt)) })
+                })
+            })
+            put("contents", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", JsonPrimitive("user"))
+                    put("parts", buildJsonArray {
+                        add(buildJsonObject { put("text", JsonPrimitive(userPrompt)) })
+                    })
+                })
+            })
+            if (enableWebSearch) {
+                put("tools", buildJsonArray {
+                    add(buildJsonObject {
+                        put("google_search", buildJsonObject {})
+                    })
+                })
+            }
+            put("generationConfig", buildJsonObject {
+                put("temperature", JsonPrimitive(temperature))
+            })
+        }.toString()
+
         internal fun isFallbackEligibleError(err: Throwable): Boolean {
             if (err is IOException) return true
             val msg = err.message.orEmpty().lowercase()
@@ -556,17 +612,27 @@ class CloudApiProvider @Inject constructor(
         ): SseChunk {
             return runCatching {
                 val root = jsonParser.parseToJsonElement(payload).jsonObject
-                val text = root["candidates"]?.jsonArray
-                    ?.firstOrNull()?.jsonObject
+                val firstCandidate = root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+                val text = firstCandidate
                     ?.get("content")?.jsonObject
                     ?.get("parts")?.jsonArray
                     ?.firstOrNull()?.jsonObject
                     ?.get("text")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val groundingSources = firstCandidate
+                    ?.get("groundingMetadata")?.jsonObject
+                    ?.get("groundingChunks")?.jsonArray
+                    ?.mapNotNull { chunkEl ->
+                        val web = chunkEl.jsonObject["web"]?.jsonObject ?: return@mapNotNull null
+                        val uri = web["uri"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                        val title = web["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                        if (uri.isNotBlank()) title to uri else null
+                    }.orEmpty()
                 val usage = root["usageMetadata"]?.jsonObject
                 SseChunk(
                     textDelta = text,
                     promptTokens = usage?.get("promptTokenCount")?.jsonPrimitive?.longOrNull ?: 0L,
-                    completionTokens = usage?.get("candidatesTokenCount")?.jsonPrimitive?.longOrNull ?: 0L
+                    completionTokens = usage?.get("candidatesTokenCount")?.jsonPrimitive?.longOrNull ?: 0L,
+                    groundingSources = groundingSources
                 )
             }.getOrDefault(SseChunk(""))
         }
