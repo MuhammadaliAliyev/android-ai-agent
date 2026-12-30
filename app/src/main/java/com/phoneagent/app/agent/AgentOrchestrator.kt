@@ -596,6 +596,111 @@ Return ONLY valid JSON: {"thought":"notification digest","action":"chat","params
         }
     }
 
+    /**
+     * 1-Tap 30-Second Daily Briefing ("☀️ Kunlik xulosa"): gathers live USD->UZS rate (best-effort),
+     * recent unread notifications, and personal memory into a crisp spoken-friendly briefing.
+     */
+    fun startDailyBriefing() {
+        if (_isRunning.value) return
+        activeJob = orchestratorScope.launch {
+            val cfg = settingsRepo.settings.value
+            val isUz = cfg.language == "uz"
+            val threadId = settingsRepo.activeThreadId.value
+            val userLabel = if (isUz) "☀️ Kunlik xulosa" else "☀️ Daily Briefing"
+
+            chatMessageDao.insert(
+                ChatMessageEntity(isUser = true, text = userLabel, threadId = threadId)
+            )
+            settingsRepo.touchThread(threadId, firstUserMessage = userLabel)
+
+            val briefing = generateDailyBriefing()
+            _lastResult.value = briefing
+            chatMessageDao.insert(
+                ChatMessageEntity(
+                    isUser = false,
+                    text = briefing,
+                    isError = briefing.startsWith("AI Error") || briefing.startsWith("AI xatosi"),
+                    stepsExecuted = 0,
+                    threadId = threadId
+                )
+            )
+            settingsRepo.touchThread(threadId)
+
+            if (settingsRepo.settings.value.voiceOutputEnabled) {
+                voiceManager.speak(briefing, settingsRepo.settings.value.language)
+            }
+        }
+    }
+
+    suspend fun generateDailyBriefing(): String {
+        val cfg = settingsRepo.settings.value
+        val isUz = cfg.language == "uz"
+        stopRequested = false
+        _isRunning.value = true
+        _isVisionActive.value = false
+        _streamingReply.value = ""
+        _currentGoal.value = if (isUz) "Kunlik xulosa" else "Daily Briefing"
+        _currentStep.value = 1
+        _trace.value = emptyList()
+
+        try {
+            updateStatus(if (isUz) "☀️ Kunlik xulosa tayyorlanmoqda..." else "☀️ Preparing daily briefing...")
+            val rateLine = kotlinx.coroutines.withTimeoutOrNull(4500L) {
+                com.phoneagent.app.system.LiveWebTools.fetchExchangeRate("USD", "UZS").getOrNull()
+            }
+            val notifications = NotificationStore.query(limit = 8)
+            val prompt = com.phoneagent.app.data.SmartAssistantHelpers.buildDailyBriefingPrompt(
+                exchangeRateLine = rateLine,
+                notifications = notifications,
+                isUz = isUz
+            )
+
+            val replyLang = if (isUz) "Uzbek (O'zbek tili)" else "English"
+            val memoryNote = buildMemoryContextBlock()
+            val provider = llmRouter.activeProvider(1, requiresVision = false)
+
+            if (cfg.streamingChatEnabled && provider is com.phoneagent.app.llm.CloudApiProvider) {
+                val sys = "You are PhoneAgent AI delivering a warm, concise 30-second daily briefing in $replyLang. " +
+                    "Use short readable bullet points suitable for voice playback. Do NOT output JSON.$memoryNote"
+                val streamRes = provider.streamChatReply(
+                    systemPrompt = sys,
+                    userPrompt = prompt,
+                    onPartialText = { partial ->
+                        if (!stopRequested) _streamingReply.value = partial
+                    }
+                )
+                val streamed = streamRes.getOrNull()?.trim().orEmpty()
+                if (streamed.isNotBlank()) {
+                    _streamingReply.value = ""
+                    recordStep(_currentGoal.value, 1, "Daily briefing generated", "chat", "SUCCESS")
+                    updateStatus(if (isUz) "Tayyor" else "Ready")
+                    return streamed
+                }
+                _streamingReply.value = ""
+            }
+
+            val jsonSys = """
+You are PhoneAgent AI delivering a concise 30-second daily briefing in $replyLang.
+DO NOT perform any phone taps or actions.
+Return ONLY valid JSON: {"thought":"daily briefing","action":"chat","params":{},"requires_confirmation":false,"is_done":true,"message":"<your concise daily briefing in $replyLang>"}$memoryNote
+""".trimIndent()
+            val rawRes = provider.generateNextAction(jsonSys, prompt, null)
+            val raw = rawRes.getOrElse { err ->
+                return if (isUz) "AI xatosi: ${err.message}" else "AI Error: ${err.message}"
+            }
+            val parsed = StrictActionParser.parseOrChatFallback(raw)
+            val answer = parsed.getOrNull()?.message?.trim().orEmpty().ifBlank { raw.trim() }
+            recordStep(_currentGoal.value, 1, "Daily briefing generated", "chat", "SUCCESS")
+            updateStatus(if (isUz) "Tayyor" else "Ready")
+            return answer
+        } finally {
+            _isRunning.value = false
+            _isVisionActive.value = false
+            _currentStep.value = 0
+            _streamingReply.value = ""
+        }
+    }
+
     fun clearConversation() {
         val threadId = settingsRepo.activeThreadId.value
         orchestratorScope.launch {

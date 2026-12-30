@@ -67,7 +67,7 @@ class LocalModelDownloadManager @Inject constructor(
     }
 
     fun startDownload(modelId: String, url: String, preferredFileName: String? = null) {
-        val cleanUrl = url.trim()
+        val cleanUrl = LocalModelCatalog.normalizeHuggingFaceUrl(url)
         if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
             _downloadState.value = ModelDownloadState.Failed(
                 modelId = modelId,
@@ -87,13 +87,14 @@ class LocalModelDownloadManager @Inject constructor(
         url: String,
         fileName: String
     ): Result<File> {
+        val normalizedUrl = LocalModelCatalog.normalizeHuggingFaceUrl(url)
         val dir = modelsDir()
         val targetFile = File(dir, fileName)
         val partFile = File(dir, "$fileName.part")
 
         return try {
             val existingBytes = if (partFile.exists()) partFile.length() else 0L
-            val requestBuilder = Request.Builder().url(url)
+            val requestBuilder = Request.Builder().url(normalizedUrl)
             if (existingBytes > 0L) {
                 requestBuilder.header("Range", "bytes=$existingBytes-")
             }
@@ -102,7 +103,19 @@ class LocalModelDownloadManager @Inject constructor(
             val response = call.execute()
             response.use { resp ->
                 if (!resp.isSuccessful && resp.code != 206) {
-                    val err = "HTTP ${resp.code}: ${resp.message}"
+                    val err = if (resp.code == 401 || resp.code == 403) {
+                        "HTTP ${resp.code}: Gated/protected repo (login required). Use browser or an ungated Qwen 2.5 .task model."
+                    } else {
+                        "HTTP ${resp.code}: ${resp.message}"
+                    }
+                    _downloadState.value = ModelDownloadState.Failed(modelId, err)
+                    return Result.failure(IllegalStateException(err))
+                }
+
+                val contentType = resp.header("Content-Type").orEmpty().lowercase(java.util.Locale.US)
+                if (contentType.startsWith("text/html") || contentType.startsWith("application/json")) {
+                    partFile.delete()
+                    val err = "Server returned $contentType instead of a .task model (check URL uses /resolve/main/ and is not gated)."
                     _downloadState.value = ModelDownloadState.Failed(modelId, err)
                     return Result.failure(IllegalStateException(err))
                 }
@@ -143,6 +156,22 @@ class LocalModelDownloadManager @Inject constructor(
                             }
                         }
                     }
+                }
+
+                // Validate header bytes so HTML/GGUF/TFLite/LiteRT-LM payloads are rejected immediately
+                val headBuf = ByteArray(256)
+                val headRead = runCatching {
+                    java.io.FileInputStream(partFile).use { it.read(headBuf) }
+                }.getOrDefault(0).coerceAtLeast(0)
+                val headerError = LocalModelCatalog.detectInvalidModelHeader(
+                    headerBytes = headBuf.copyOf(headRead),
+                    fileName = fileName,
+                    isUz = false
+                )
+                if (headerError != null) {
+                    partFile.delete()
+                    _downloadState.value = ModelDownloadState.Failed(modelId, headerError)
+                    return Result.failure(IllegalArgumentException(headerError))
                 }
 
                 if (targetFile.exists()) targetFile.delete()

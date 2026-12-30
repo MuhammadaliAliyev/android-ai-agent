@@ -199,4 +199,64 @@ $rows
             """.trimIndent()
         }
     }
+
+    /**
+     * Builds a concise, spoken-friendly 30-second Daily Briefing prompt ("☀️ Kunlik xulosa")
+     * combining current date/time, optional live USD->UZS exchange rate, and recent notifications.
+     */
+    fun buildDailyBriefingPrompt(
+        nowMillis: Long = System.currentTimeMillis(),
+        exchangeRateLine: String?,
+        notifications: List<CapturedNotification>,
+        isUz: Boolean
+    ): String {
+        val locale = if (isUz) Locale("uz") else Locale.US
+        val dateText = SimpleDateFormat("EEEE, d MMMM yyyy • HH:mm", locale).format(Date(nowMillis))
+        val hour = SimpleDateFormat("HH", Locale.US).format(Date(nowMillis)).toIntOrNull() ?: 9
+        val period = when {
+            hour < 12 -> if (isUz) "Ertalabki" else "Morning"
+            hour < 18 -> if (isUz) "Kunduzgi" else "Afternoon"
+            else -> if (isUz) "Kechki" else "Evening"
+        }
+
+        val notifBlock = if (notifications.isEmpty()) {
+            if (isUz) "Yangi o'qilmagan bildirishnomalar yo'q." else "No unread notifications."
+        } else {
+            val fmt = SimpleDateFormat("HH:mm", Locale.US)
+            notifications.take(8).joinToString("\n") { n ->
+                "- [${n.appLabel} | ${fmt.format(Date(n.timestamp))}] ${n.title.take(60)}: ${n.text.replace('\n', ' ').take(150)}"
+            }
+        }
+
+        val rateBlock = exchangeRateLine?.trim().takeUnless { it.isNullOrBlank() }
+            ?: if (isUz) "Valyuta kursi vaqtincha yuklanmadi." else "Exchange rate temporarily unavailable."
+
+        return if (isUz) {
+            """
+Menga qisqa, 30 soniyalik $period kunlik xulosa (briefing) tayyorla.
+Javobing ovozda o'qishga qulay, 4-5 ta lo'nda punktdan iborat bo'lsin:
+1. Qisqa salom va bugungi sana ($dateText).
+2. Valyuta kursi: $rateBlock
+3. Muhim bildirishnomalar xulosasi (agar bo'lsa).
+4. Bugungi ob-havo yoki asosiy foydali eslatma / kunlik fokus maslahati.
+(Hech qanday telefon harakati bajarmagin, faqat qisqa brifing yoz.)
+
+Oxirgi bildirishnomalar:
+$notifBlock
+            """.trimIndent()
+        } else {
+            """
+Prepare a concise, 30-second $period daily briefing for me.
+Keep it spoken-friendly with 4-5 crisp bullet points:
+1. Short greeting and today's date ($dateText).
+2. Live exchange rate: $rateBlock
+3. Key notifications summary (if any).
+4. Today's weather/top note or 1 practical focus tip.
+(Do not perform any phone actions; only return the concise briefing.)
+
+Recent notifications:
+$notifBlock
+            """.trimIndent()
+        }
+    }
 }

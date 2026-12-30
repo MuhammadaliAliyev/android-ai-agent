@@ -143,6 +143,11 @@ class MainViewModel @Inject constructor(
         orchestrator.startNotificationDigest(listenerEnabled)
     }
 
+    fun startDailyBriefing() {
+        if (isRunning.value) return
+        orchestrator.startDailyBriefing()
+    }
+
     fun attachFromUri(context: android.content.Context, uri: android.net.Uri) {
         viewModelScope.launch {
             _isLoadingAttachment.value = true
@@ -377,7 +382,7 @@ class MainViewModel @Inject constructor(
     private val _updateCheckError = MutableStateFlow<String?>(null)
     val updateCheckError: StateFlow<String?> = _updateCheckError
 
-    fun checkForAppUpdate(currentVersion: String = "4.6.0") {
+    fun checkForAppUpdate(currentVersion: String = "4.7.0") {
         if (_isCheckingUpdate.value) return
         viewModelScope.launch {
             _isCheckingUpdate.value = true

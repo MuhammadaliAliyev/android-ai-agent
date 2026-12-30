@@ -441,7 +441,23 @@ internal fun LocalSlmSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
                         )
-                        if (model.infoUrl.isNotBlank()) {
+                        if (model.downloadUrl.isNotBlank() && !model.requiresManualUrl) {
+                            FilledTonalButton(
+                                onClick = {
+                                    vm.downloadLocalModel(
+                                        modelId = model.id,
+                                        url = model.downloadUrl,
+                                        fileName = model.fileName
+                                    )
+                                },
+                                enabled = downloadState !is ModelDownloadState.Downloading,
+                                modifier = Modifier.testTag("download_catalog_${model.id}")
+                            ) {
+                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isUz) "Yuklash" else "Download")
+                            }
+                        } else if (model.infoUrl.isNotBlank()) {
                             TextButton(onClick = {
                                 runCatching {
                                     context.startActivity(

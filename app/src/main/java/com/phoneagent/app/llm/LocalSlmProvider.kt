@@ -62,12 +62,29 @@ class LocalSlmProvider @Inject constructor(
                 val cfg = settingsRepo.settings.value
                 val isUz = cfg.language == "uz"
                 val modelPath = cfg.localModelPath
-                require(modelPath.isNotBlank() && File(modelPath).exists()) {
-                    if (isUz) "Lokal model fayli topilmadi. Sozlamalardan .task yoki .bin faylni tanlang yoki yuklab oling."
-                    else "Local model file not found. Select or download a .task or .bin model in Settings."
-                }
+                val modelFile = File(modelPath)
+                val validationError = LocalModelCatalog.validateModelFile(modelFile, isUz)
+                require(validationError == null) { validationError ?: "Invalid local model" }
                 cancelIdleTimer()
-                ensureLoaded(modelPath, cfg.localMaxTokens, cfg.localDelegate)
+                try {
+                    ensureLoaded(modelPath, cfg.localMaxTokens, cfg.localDelegate)
+                } catch (initErr: Throwable) {
+                    val raw = initErr.message.orEmpty()
+                    if (raw.contains("model is null", ignoreCase = true) ||
+                        raw.contains("LiteRTResourceCalculator", ignoreCase = true) ||
+                        raw.contains("LlmLiteRTXnnpackExecutor", ignoreCase = true)
+                    ) {
+                        val hint = if (isUz) {
+                            "MediaPipe bu model faylini ocha olmadi (.task formati mos emas yoki buzilgan). " +
+                                "Sozlamalar → Lokal SLM dan tayyor Qwen 2.5 (.task) modelini 1 bosishda yuklab, Delegate = CPU va Max Context = 1024 qilib sinang."
+                        } else {
+                            "MediaPipe could not initialize this model file (incompatible or corrupted bundle). " +
+                                "Try the 1-tap Qwen 2.5 (.task) download in Settings → Local SLM with Delegate = CPU and Max Context = 1024."
+                        }
+                        throw IllegalStateException(hint, initErr)
+                    }
+                    throw initErr
+                }
                 val fullPrompt = "$systemPrompt\n\n$userPrompt\nJSON:"
                 val t0 = System.nanoTime()
                 val output = llmInference?.generateResponse(fullPrompt)

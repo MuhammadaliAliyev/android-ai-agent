@@ -193,9 +193,14 @@ fun ChatHomeScreen(
     var showChatSearchSheet by remember { mutableStateOf(false) }
     var showExportChatDialog by remember { mutableStateOf(false) }
     var showNotifAccessDialog by remember { mutableStateOf(false) }
+    var showHandsFreeOverlay by remember { mutableStateOf(false) }
     var editingUserMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editingUserText by remember { mutableStateOf("") }
     var copiedMsgId by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(isLiveMode) {
+        showHandsFreeOverlay = isLiveMode
+    }
 
     LaunchedEffect(sharedInputText) {
         val shared = sharedInputText
@@ -468,6 +473,33 @@ fun ChatHomeScreen(
         )
     }
 
+    // Fullscreen Hands-Free Voice Mode Overlay (v4.7)
+    if (isLiveMode && showHandsFreeOverlay) {
+        val latestReply = streamingReply.ifBlank {
+            conversation.lastOrNull { !it.isUser }?.text.orEmpty()
+        }
+        HandsFreeVoiceOverlay(
+            isUz = isUz,
+            isListening = isListening,
+            isTranscribing = isTranscribing,
+            isRunning = isRunning,
+            isSpeaking = isSpeaking,
+            audioLevel = audioLevel,
+            partialSpeech = partialSpeech,
+            latestAssistantText = latestReply,
+            statusMessage = statusMessage,
+            onInterruptAndSpeak = { vm.interruptAndListenInLiveMode() },
+            onFinishListening = { vm.voiceManager.stopListening() },
+            onStopCurrentTurn = { vm.stopAgent() },
+            onTriggerBriefing = { vm.startDailyBriefing() },
+            onMinimizeToChat = { showHandsFreeOverlay = false },
+            onEndVoiceMode = {
+                showHandsFreeOverlay = false
+                vm.stopLiveMode()
+            }
+        )
+    }
+
     // Notification Access Setup Helper Dialog (v4.6)
     if (showNotifAccessDialog) {
         AlertDialog(
@@ -652,7 +684,7 @@ fun ChatHomeScreen(
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
                     !activeThreadTitle.isNullOrBlank() && chatThreads.size > 1 -> "💬 $activeThreadTitle"
-                    else -> if (isUz) "v4.6 • Aqlli Shablonlar & Xabarlar" else "v4.6 • Quick Helpers & Digest"
+                    else -> if (isUz) "v4.7 • Ovozli Suhbat & Kunlik Xulosa" else "v4.7 • Hands-Free Voice & Briefing"
                 }
                 Text(
                     text = subtitle,
@@ -833,6 +865,19 @@ fun ChatHomeScreen(
                     Text(lbl, style = MaterialTheme.typography.labelMedium)
                 },
                 modifier = Modifier.testTag("notification_digest_chip")
+            )
+
+            // 1-tap 30-second Daily Briefing chip ("☀️ Kunlik xulosa") (v4.7)
+            AssistChip(
+                onClick = { vm.startDailyBriefing() },
+                enabled = !isRunning,
+                label = {
+                    Text(
+                        text = if (isUz) "☀️ Kunlik xulosa" else "☀️ Daily Brief",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                },
+                modifier = Modifier.testTag("daily_briefing_chip")
             )
 
             // 1-tap Export Chat chip when conversation has messages (v4.5)
@@ -1023,6 +1068,9 @@ fun ChatHomeScreen(
                             },
                             style = MaterialTheme.typography.bodySmall
                         )
+                    }
+                    TextButton(onClick = { showHandsFreeOverlay = true }) {
+                        Text(if (isUz) "Katta ekran" else "Expand")
                     }
                     if (isSpeaking) {
                         TextButton(onClick = { vm.interruptAndListenInLiveMode() }) {
