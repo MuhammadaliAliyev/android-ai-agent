@@ -81,6 +81,15 @@ class AgentOrchestratorTest {
             messages.clear()
             flow.value = emptyList()
         }
+        override suspend fun deleteByThread(threadId: Long) {
+            messages.removeAll { it.threadId == threadId }
+            flow.value = messages.toList()
+        }
+
+        override suspend fun deleteFromMessage(threadId: Long, fromMessageId: Long) {
+            messages.removeAll { it.threadId == threadId && it.id >= fromMessageId }
+            flow.value = messages.toList()
+        }
     }
 
     @Before

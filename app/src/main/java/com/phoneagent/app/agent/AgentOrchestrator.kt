@@ -104,8 +104,11 @@ class AgentOrchestrator @Inject constructor(
     private val _streamingReply = MutableStateFlow("")
     val streamingReply: StateFlow<String> = _streamingReply
 
+    val allChatMessages: StateFlow<List<ChatMessageEntity>> = chatMessageDao.observeAll()
+        .stateIn(orchestratorScope, SharingStarted.Eagerly, emptyList())
+
     val conversation: StateFlow<List<ChatMessage>> = kotlinx.coroutines.flow.combine(
-        chatMessageDao.observeAll(),
+        allChatMessages,
         settingsRepo.activeThreadId
     ) { entities, threadId ->
         entities
@@ -464,11 +467,51 @@ Return ONLY valid JSON: {"thought":"screen analysis","action":"chat","params":{}
     }
 
     fun clearConversation() {
+        val threadId = settingsRepo.activeThreadId.value
         orchestratorScope.launch {
-            chatMessageDao.clearAll()
+            chatMessageDao.deleteByThread(threadId)
         }
         _trace.value = emptyList()
         _lastResult.value = ""
+    }
+
+    fun deleteThreadMessages(threadId: Long) {
+        orchestratorScope.launch {
+            chatMessageDao.deleteByThread(threadId)
+        }
+    }
+
+    /**
+     * Regenerates an assistant reply by locating the preceding user prompt,
+     * trimming that turn in the active thread, and re-running the prompt.
+     */
+    fun regenerateMessage(assistantMessageId: Long) {
+        if (_isRunning.value) return
+        val threadId = settingsRepo.activeThreadId.value
+        val resolved = com.phoneagent.app.data.ChatUtilities.findPromptForAssistantMessage(
+            messages = conversation.value,
+            assistantMessageId = assistantMessageId
+        ) ?: return
+        val (userMsgId, promptText) = resolved
+        if (promptText.isBlank()) return
+        orchestratorScope.launch {
+            chatMessageDao.deleteFromMessage(threadId, userMsgId)
+            startTask(promptText)
+        }
+    }
+
+    /**
+     * Edits a previous user message in-place by trimming from that message onward
+     * in the active thread and sending the updated prompt.
+     */
+    fun editAndResendMessage(userMessageId: Long, newText: String) {
+        val clean = newText.trim()
+        if (clean.isEmpty() || _isRunning.value) return
+        val threadId = settingsRepo.activeThreadId.value
+        orchestratorScope.launch {
+            chatMessageDao.deleteFromMessage(threadId, userMessageId)
+            startTask(clean)
+        }
     }
 
     fun stop() {

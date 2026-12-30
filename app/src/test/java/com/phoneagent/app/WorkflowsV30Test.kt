@@ -90,6 +90,8 @@ class WorkflowsV30Test {
         override fun observeAll(): Flow<List<ChatMessageEntity>> = MutableStateFlow(items)
         override suspend fun getRecent(limit: Int): List<ChatMessageEntity> = items.takeLast(limit)
         override suspend fun clearAll() { items.clear() }
+        override suspend fun deleteByThread(threadId: Long) { items.removeAll { it.threadId == threadId } }
+        override suspend fun deleteFromMessage(threadId: Long, fromMessageId: Long) { items.removeAll { it.threadId == threadId && it.id >= fromMessageId } }
     }
 
     private class FakeSavedWorkflowDao : SavedWorkflowDao {

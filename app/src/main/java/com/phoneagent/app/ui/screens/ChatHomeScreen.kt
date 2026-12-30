@@ -9,6 +9,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.speech.RecognizerIntent
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -62,6 +63,8 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RemoveRedEye
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
@@ -156,6 +159,7 @@ fun ChatHomeScreen(
     val statusMessage by vm.statusMessage.collectAsState()
     val trace by vm.trace.collectAsState()
     val conversation by vm.conversation.collectAsState()
+    val allChatMessages by vm.allChatMessages.collectAsState()
     val streamingReply by vm.streamingReply.collectAsState()
     val chatThreads by vm.chatThreads.collectAsState()
     val activeThreadId by vm.activeThreadId.collectAsState()
@@ -184,6 +188,10 @@ fun ChatHomeScreen(
     var showQuickPromptsSheet by remember { mutableStateOf(false) }
     var showQuickTuningSheet by remember { mutableStateOf(false) }
     var showThreadsMemorySheet by remember { mutableStateOf(false) }
+    var showChatSearchSheet by remember { mutableStateOf(false) }
+    var showExportChatDialog by remember { mutableStateOf(false) }
+    var editingUserMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var editingUserText by remember { mutableStateOf("") }
     var copiedMsgId by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(sharedInputText) {
@@ -299,15 +307,15 @@ fun ChatHomeScreen(
         }
     }
 
-    // Clear chat confirmation dialog
+    // Clear active chat confirmation dialog
     if (showClearConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showClearConfirmDialog = false },
             title = { Text(if (isUz) "Suhbatni tozalash" else "Clear Conversation") },
             text = {
                 Text(
-                    if (isUz) "Barcha yozishmalar tarixini o'chirishni tasdiqlaysizmi?"
-                    else "Are you sure you want to clear the conversation history?"
+                    if (isUz) "Faol suhbatdagi xabarlarni o'chirishni tasdiqlaysizmi?"
+                    else "Are you sure you want to clear messages in this chat?"
                 )
             },
             confirmButton = {
@@ -324,6 +332,94 @@ fun ChatHomeScreen(
             dismissButton = {
                 OutlinedButton(onClick = { showClearConfirmDialog = false }) {
                     Text(if (isUz) "Bekor qilish" else "Cancel")
+                }
+            }
+        )
+    }
+
+    // Edit & Resend User Message Dialog (v4.5)
+    editingUserMessage?.let { msgToEdit ->
+        AlertDialog(
+            onDismissRequest = { editingUserMessage = null },
+            title = { Text(if (isUz) "Xabarni tahrirlash" else "Edit & Resend") },
+            text = {
+                OutlinedTextField(
+                    value = editingUserText,
+                    onValueChange = { editingUserText = it },
+                    minLines = 2,
+                    maxLines = 5,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_message_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val updated = editingUserText.trim()
+                        editingUserMessage = null
+                        if (updated.isNotEmpty() && !isRunning) {
+                            vm.editAndResendUserMessage(msgToEdit.id, updated)
+                        }
+                    },
+                    enabled = editingUserText.isNotBlank() && !isRunning
+                ) {
+                    Text(if (isUz) "Qayta yuborish" else "Resend")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { editingUserMessage = null }) {
+                    Text(if (isUz) "Bekor qilish" else "Cancel")
+                }
+            }
+        )
+    }
+
+    // Export Active Conversation Dialog (v4.5)
+    if (showExportChatDialog) {
+        AlertDialog(
+            onDismissRequest = { showExportChatDialog = false },
+            title = { Text(if (isUz) "Suhbatni eksport qilish" else "Export Conversation") },
+            text = {
+                Text(
+                    if (isUz) "Faol suhbat (${conversation.size} ta xabar) toza Markdown shaklida tayyorlanadi."
+                    else "Export this active chat (${conversation.size} messages) as clean Markdown."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val md = vm.exportActiveConversationMarkdown()
+                        showExportChatDialog = false
+                        shareTextWithIntent(
+                            context = context,
+                            text = md,
+                            chooserTitle = if (isUz) "Suhbatni ulashish" else "Share conversation"
+                        )
+                    }
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isUz) "Ulashish" else "Share")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = {
+                        val md = vm.exportActiveConversationMarkdown()
+                        copyToDeviceClipboard(context, md)
+                        showExportChatDialog = false
+                        Toast.makeText(
+                            context,
+                            if (isUz) "Suhbat nusxalandi" else "Conversation copied",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isUz) "Nusxalash" else "Copy")
                 }
             }
         )
@@ -400,7 +496,22 @@ fun ChatHomeScreen(
         }
     }
 
-    // Multi-Chat Threads, Encrypted Personal Memory & Screen Q&A Sheet (v3.9)
+    // Cross-Thread Chat Search Sheet (v4.5)
+    if (showChatSearchSheet) {
+        ModalBottomSheet(onDismissRequest = { showChatSearchSheet = false }) {
+            ChatSearchSheetContent(
+                isUz = isUz,
+                allMessages = allChatMessages,
+                threads = chatThreads,
+                onSelectThread = { threadId ->
+                    vm.selectChatThread(threadId)
+                    showChatSearchSheet = false
+                }
+            )
+        }
+    }
+
+    // Multi-Chat Threads, Encrypted Personal Memory & Screen Q&A Sheet (v3.9+)
     if (showThreadsMemorySheet) {
         ModalBottomSheet(onDismissRequest = { showThreadsMemorySheet = false }) {
             ThreadsAndMemorySheetContent(
@@ -408,6 +519,7 @@ fun ChatHomeScreen(
                 threads = chatThreads,
                 activeThreadId = activeThreadId,
                 memories = userMemories,
+                hasActiveMessages = conversation.isNotEmpty(),
                 onSelectThread = { id ->
                     vm.selectChatThread(id)
                     showThreadsMemorySheet = false
@@ -416,7 +528,26 @@ fun ChatHomeScreen(
                     vm.createChatThread()
                     showThreadsMemorySheet = false
                 },
+                onRenameThread = { id, title -> vm.renameChatThread(id, title) },
                 onDeleteThread = { id -> vm.deleteChatThread(id) },
+                onExportActiveChatCopy = {
+                    copyToDeviceClipboard(context, vm.exportActiveConversationMarkdown())
+                    showThreadsMemorySheet = false
+                    Toast.makeText(
+                        context,
+                        if (isUz) "Suhbat nusxalandi" else "Conversation copied",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onExportActiveChatShare = {
+                    val md = vm.exportActiveConversationMarkdown()
+                    showThreadsMemorySheet = false
+                    shareTextWithIntent(
+                        context = context,
+                        text = md,
+                        chooserTitle = if (isUz) "Suhbatni ulashish" else "Share conversation"
+                    )
+                },
                 onAddMemory = { fact, cat -> vm.addUserMemory(fact, cat) },
                 onDeleteMemory = { id -> vm.deleteUserMemory(id) },
                 onRunScreenQa = {
@@ -479,7 +610,7 @@ fun ChatHomeScreen(
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
                     !activeThreadTitle.isNullOrBlank() && chatThreads.size > 1 -> "💬 $activeThreadTitle"
-                    else -> if (isUz) "v4.4 • Jonli Web & Search AI" else "v4.4 • Live Web & Search AI"
+                    else -> if (isUz) "v4.5 • Tezkor Chat & Qidiruv" else "v4.5 • Smart Chat & Search"
                 }
                 Text(
                     text = subtitle,
@@ -487,6 +618,20 @@ fun ChatHomeScreen(
                     color = if (isRunning || isLiveMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // 1-tap Cross-Thread Search (v4.5)
+            IconButton(
+                onClick = { showChatSearchSheet = true },
+                modifier = Modifier
+                    .size(34.dp)
+                    .testTag("chat_search_button")
+            ) {
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = if (isUz) "Suhbatlardan qidirish" else "Search chats",
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
@@ -566,7 +711,7 @@ fun ChatHomeScreen(
 
         Spacer(Modifier.height(6.dp))
 
-        // Horizontal Quick-Control Strip: AI Mode + Vision Mode + Quick Tuning Sheet trigger
+        // Horizontal Quick-Control Strip: AI Mode + Vision Mode + Quick Tuning + Export Chat
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -624,6 +769,23 @@ fun ChatHomeScreen(
                 modifier = Modifier.testTag("quick_tuning_chip")
             )
 
+            // 1-tap Export Chat chip when conversation has messages (v4.5)
+            if (conversation.isNotEmpty() && !isRunning) {
+                AssistChip(
+                    onClick = { showExportChatDialog = true },
+                    leadingIcon = {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                    },
+                    label = {
+                        Text(
+                            if (isUz) "Eksport" else "Export",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    },
+                    modifier = Modifier.testTag("export_chat_chip")
+                )
+            }
+
             if (settings.redactSensitiveData || settings.protectBankingApps) {
                 Icon(
                     Icons.Default.Shield,
@@ -676,16 +838,28 @@ fun ChatHomeScreen(
                             isUz = isUz,
                             isSpeaking = isSpeaking,
                             isCopied = copiedMsgId == msg.id,
+                            isRunning = isRunning,
                             onCopy = {
                                 copyToDeviceClipboard(context, msg.text)
                                 copiedMsgId = msg.id
                             },
-                            onEditToInput = { input = msg.text },
+                            onEditToInput = {
+                                editingUserMessage = msg
+                                editingUserText = msg.text
+                            },
                             onSpeak = {
                                 if (isSpeaking) vm.voiceManager.stopSpeaking()
                                 else vm.voiceManager.speak(msg.text, settings.language)
                             },
-                            onRetry = { dispatchGoal(msg.text) }
+                            onRetry = { dispatchGoal(msg.text) },
+                            onShare = {
+                                shareTextWithIntent(
+                                    context = context,
+                                    text = msg.text,
+                                    chooserTitle = if (isUz) "Javobni ulashish" else "Share reply"
+                                )
+                            },
+                            onRegenerate = { vm.regenerateAssistantMessage(msg.id) }
                         )
                     }
 

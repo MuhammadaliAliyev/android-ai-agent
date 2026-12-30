@@ -211,9 +211,10 @@ class SettingsRepository(
             if (t.id == threadId) {
                 val isAutoTitle = t.title.startsWith("Yangi suhbat") ||
                     t.title.startsWith("New Chat") ||
-                    t.title == "Asosiy suhbat"
+                    t.title == "Asosiy suhbat" ||
+                    t.title == "Main Chat"
                 val nextTitle = if (isAutoTitle && !firstUserMessage.isNullOrBlank()) {
-                    firstUserMessage.trim().take(36)
+                    ChatUtilities.generateSmartThreadTitle(firstUserMessage).ifBlank { t.title }
                 } else {
                     t.title
                 }

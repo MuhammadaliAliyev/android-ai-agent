@@ -61,6 +61,7 @@ class MainViewModel @Inject constructor(
     val statusMessage: StateFlow<String> = orchestrator.statusMessage
     val trace: StateFlow<List<TraceItem>> = orchestrator.trace
     val conversation: StateFlow<List<ChatMessage>> = orchestrator.conversation
+    val allChatMessages: StateFlow<List<com.phoneagent.app.data.ChatMessageEntity>> = orchestrator.allChatMessages
     val streamingReply: StateFlow<String> = orchestrator.streamingReply
     val lastResult: StateFlow<String> = orchestrator.lastResult
     val lastWorkflowDraft: StateFlow<WorkflowDraft?> = orchestrator.lastWorkflowDraft
@@ -155,7 +156,34 @@ class MainViewModel @Inject constructor(
     fun createChatThread(title: String = "") = settingsRepo.createThread(title)
     fun selectChatThread(threadId: Long) = settingsRepo.selectThread(threadId)
     fun renameChatThread(threadId: Long, newTitle: String) = settingsRepo.renameThread(threadId, newTitle)
-    fun deleteChatThread(threadId: Long) = settingsRepo.deleteThread(threadId)
+    fun deleteChatThread(threadId: Long) {
+        orchestrator.deleteThreadMessages(threadId)
+        settingsRepo.deleteThread(threadId)
+    }
+
+    fun searchChatMessages(query: String): List<com.phoneagent.app.data.ChatSearchHit> =
+        com.phoneagent.app.data.ChatUtilities.searchChatMessages(
+            messages = orchestrator.allChatMessages.value,
+            threads = chatThreads.value,
+            query = query
+        )
+
+    fun exportActiveConversationMarkdown(): String {
+        val activeTitle = chatThreads.value.firstOrNull { it.id == activeThreadId.value }?.title.orEmpty()
+        return com.phoneagent.app.data.ChatUtilities.exportConversationAsMarkdown(
+            threadTitle = activeTitle,
+            messages = conversation.value,
+            isUz = settings.value.language == "uz"
+        )
+    }
+
+    fun regenerateAssistantMessage(assistantMessageId: Long) {
+        orchestrator.regenerateMessage(assistantMessageId)
+    }
+
+    fun editAndResendUserMessage(userMessageId: Long, newText: String) {
+        orchestrator.editAndResendMessage(userMessageId, newText)
+    }
 
     fun addUserMemory(fact: String, category: String = "general") = settingsRepo.addUserMemory(fact, category)
     fun deleteUserMemory(id: Long) = settingsRepo.deleteUserMemory(id)
@@ -321,7 +349,7 @@ class MainViewModel @Inject constructor(
     private val _updateCheckError = MutableStateFlow<String?>(null)
     val updateCheckError: StateFlow<String?> = _updateCheckError
 
-    fun checkForAppUpdate(currentVersion: String = "4.2.0") {
+    fun checkForAppUpdate(currentVersion: String = "4.5.0") {
         if (_isCheckingUpdate.value) return
         viewModelScope.launch {
             _isCheckingUpdate.value = true

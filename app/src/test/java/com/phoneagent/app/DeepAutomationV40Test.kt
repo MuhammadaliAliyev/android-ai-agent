@@ -130,6 +130,8 @@ class DeepAutomationV40Test {
                 override fun observeAll(): Flow<List<ChatMessageEntity>> = MutableStateFlow(emptyList())
                 override suspend fun getRecent(limit: Int): List<ChatMessageEntity> = emptyList()
                 override suspend fun clearAll() {}
+                override suspend fun deleteByThread(threadId: Long) {}
+                override suspend fun deleteFromMessage(threadId: Long, fromMessageId: Long) {}
             },
             savedWorkflowDao = mockk<SavedWorkflowDao>(relaxed = true),
             systemActions = systemActions,

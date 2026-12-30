@@ -189,6 +189,8 @@ class LocalSlmV30Test {
             override fun observeAll(): Flow<List<ChatMessageEntity>> = MutableStateFlow(emptyList())
             override suspend fun getRecent(limit: Int): List<ChatMessageEntity> = emptyList()
             override suspend fun clearAll() {}
+            override suspend fun deleteByThread(threadId: Long) {}
+            override suspend fun deleteFromMessage(threadId: Long, fromMessageId: Long) {}
         }
         val wfDao = mockk<SavedWorkflowDao>(relaxed = true) {
             every { observeAll() } returns MutableStateFlow(emptyList())

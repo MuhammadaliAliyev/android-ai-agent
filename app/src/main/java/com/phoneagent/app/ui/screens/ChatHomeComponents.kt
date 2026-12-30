@@ -3,6 +3,7 @@ package com.phoneagent.app.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,8 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RemoveRedEye
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
@@ -55,11 +58,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.phoneagent.app.agent.ChatMessage
 import com.phoneagent.app.agent.TraceItem
 import com.phoneagent.app.data.AgentSettings
+import com.phoneagent.app.data.ChatMessageEntity
+import com.phoneagent.app.data.ChatThread
+import com.phoneagent.app.data.ChatUtilities
 import com.phoneagent.app.data.SttEngine
 import com.phoneagent.app.data.TtsEngine
 import com.phoneagent.app.data.VisionMode
@@ -140,8 +148,8 @@ internal fun EmptyAssistantWelcome(
         ) {
             Column(Modifier.padding(16.dp)) {
                 Text(
-                    text = if (isUz) "Salom! Men PhoneAgent AI v3.5 yordamchisiman ✦"
-                    else "Hello! I'm PhoneAgent AI v3.5 ✦",
+                    text = if (isUz) "Salom! Men PhoneAgent AI v4.5 yordamchisiman ✦"
+                    else "Hello! I'm PhoneAgent AI v4.5 ✦",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -438,10 +446,13 @@ internal fun ChatMessageBubble(
     isUz: Boolean,
     isSpeaking: Boolean,
     isCopied: Boolean,
+    isRunning: Boolean = false,
     onCopy: () -> Unit,
     onEditToInput: () -> Unit,
     onSpeak: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onShare: () -> Unit = {},
+    onRegenerate: () -> Unit = {}
 ) {
     val align = if (msg.isUser) Alignment.End else Alignment.Start
     val bgColor = when {
@@ -486,7 +497,7 @@ internal fun ChatMessageBubble(
                 Spacer(Modifier.height(6.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = timeFormatter.format(Date(msg.timestamp)),
@@ -502,38 +513,75 @@ internal fun ChatMessageBubble(
                     }
                     Spacer(Modifier.weight(1f))
 
-                    IconButton(onClick = onCopy, modifier = Modifier.size(24.dp)) {
+                    IconButton(onClick = onCopy, modifier = Modifier.size(26.dp)) {
                         Icon(
                             imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
-                            contentDescription = "Copy",
+                            contentDescription = if (isUz) "Nusxalash" else "Copy",
                             tint = textColor.copy(alpha = 0.85f),
                             modifier = Modifier.size(14.dp)
                         )
                     }
 
-                    if (!msg.isUser) {
-                        IconButton(onClick = onSpeak, modifier = Modifier.size(24.dp)) {
+                    if (!msg.isUser && msg.id > 0L) {
+                        IconButton(onClick = onSpeak, modifier = Modifier.size(26.dp)) {
                             Icon(
                                 Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = if (isSpeaking) "Stop TTS" else "Speak",
+                                contentDescription = if (isSpeaking) "Stop TTS" else if (isUz) "O'qib berish" else "Speak",
                                 tint = textColor.copy(alpha = 0.85f),
                                 modifier = Modifier.size(15.dp)
                             )
                         }
-                    } else {
-                        IconButton(onClick = onEditToInput, modifier = Modifier.size(24.dp)) {
+                        IconButton(
+                            onClick = onShare,
+                            modifier = Modifier
+                                .size(26.dp)
+                                .testTag("msg_share_${msg.id}")
+                        ) {
                             Icon(
-                                Icons.Default.Edit,
-                                contentDescription = if (isUz) "Tahrirlash" else "Edit",
+                                Icons.Default.Share,
+                                contentDescription = if (isUz) "Ulashish" else "Share",
                                 tint = textColor.copy(alpha = 0.85f),
                                 modifier = Modifier.size(14.dp)
                             )
                         }
-                        IconButton(onClick = onRetry, modifier = Modifier.size(24.dp)) {
+                        IconButton(
+                            onClick = onRegenerate,
+                            enabled = !isRunning,
+                            modifier = Modifier
+                                .size(26.dp)
+                                .testTag("msg_regenerate_${msg.id}")
+                        ) {
                             Icon(
                                 Icons.Default.Refresh,
-                                contentDescription = if (isUz) "Qayta" else "Re-run",
-                                tint = textColor.copy(alpha = 0.85f),
+                                contentDescription = if (isUz) "Qayta javob" else "Regenerate",
+                                tint = textColor.copy(alpha = if (isRunning) 0.35f else 0.85f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    } else if (msg.isUser) {
+                        IconButton(
+                            onClick = onEditToInput,
+                            enabled = !isRunning,
+                            modifier = Modifier
+                                .size(26.dp)
+                                .testTag("msg_edit_${msg.id}")
+                        ) {
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = if (isUz) "Tahrirlab yuborish" else "Edit & resend",
+                                tint = textColor.copy(alpha = if (isRunning) 0.35f else 0.85f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onRetry,
+                            enabled = !isRunning,
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Refresh,
+                                contentDescription = if (isUz) "Qayta yuborish" else "Re-run",
+                                tint = textColor.copy(alpha = if (isRunning) 0.35f else 0.85f),
                                 modifier = Modifier.size(15.dp)
                             )
                         }
@@ -645,9 +693,147 @@ internal fun LiveExecutionTraceCard(
     }
 }
 
+@Composable
+internal fun ChatSearchSheetContent(
+    isUz: Boolean,
+    allMessages: List<ChatMessageEntity>,
+    threads: List<ChatThread>,
+    onSelectThread: (Long) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val hits = remember(query, allMessages, threads) {
+        ChatUtilities.searchChatMessages(
+            messages = allMessages,
+            threads = threads,
+            query = query
+        )
+    }
+    val dateFmt = remember { SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = if (isUz) "🔍 Suhbatlardan qidirish" else "🔍 Search Conversations",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
+
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            leadingIcon = {
+                Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+            },
+            trailingIcon = if (query.isNotEmpty()) {
+                {
+                    IconButton(onClick = { query = "" }, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
+                    }
+                }
+            } else null,
+            placeholder = {
+                Text(if (isUz) "Kalit so'z yozing..." else "Search messages or chat titles...")
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("chat_search_input")
+        )
+
+        when {
+            query.isBlank() -> {
+                Text(
+                    text = if (isUz) {
+                        "Barcha suhbatlar (${threads.size}) va xabarlar (${allMessages.size}) bo'ylab tezkor qidiruv."
+                    } else {
+                        "Instant search across all chats (${threads.size}) and messages (${allMessages.size})."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            hits.isEmpty() -> {
+                Text(
+                    text = if (isUz) "Hech narsa topilmadi." else "No matching messages found.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            else -> {
+                Text(
+                    text = if (isUz) "${hits.size} ta natija topildi" else "${hits.size} matches found",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                hits.forEach { hit ->
+                    ElevatedCard(
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectThread(hit.threadId) }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "💬 ${hit.threadTitle}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = dateFmt.format(Date(hit.timestamp)),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = (if (hit.isUser) "👤 " else "✦ ") + hit.snippet,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
 internal fun copyToDeviceClipboard(context: Context, text: String) {
     runCatching {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("PhoneAgent AI", text))
+    }
+}
+
+internal fun shareTextWithIntent(context: Context, text: String, chooserTitle: String) {
+    runCatching {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val chooser = Intent.createChooser(sendIntent, chooserTitle).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
     }
 }

@@ -17,8 +17,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.RemoveRedEye
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -28,6 +32,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,9 +58,13 @@ internal fun ThreadsAndMemorySheetContent(
     threads: List<ChatThread>,
     activeThreadId: Long,
     memories: List<UserMemoryFact>,
+    hasActiveMessages: Boolean = false,
     onSelectThread: (Long) -> Unit,
     onCreateThread: () -> Unit,
+    onRenameThread: (Long, String) -> Unit = { _, _ -> },
     onDeleteThread: (Long) -> Unit,
+    onExportActiveChatCopy: () -> Unit = {},
+    onExportActiveChatShare: () -> Unit = {},
     onAddMemory: (String, String) -> Unit,
     onDeleteMemory: (Long) -> Unit,
     onRunScreenQa: () -> Unit
@@ -63,6 +72,8 @@ internal fun ThreadsAndMemorySheetContent(
     var selectedSection by remember { mutableIntStateOf(0) }
     var newFactText by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("general") }
+    var renamingThreadId by remember { mutableStateOf<Long?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -120,8 +131,33 @@ internal fun ThreadsAndMemorySheetContent(
                 Text(if (isUz) "Yangi suhbat boshlash" else "Start New Chat")
             }
 
+            if (hasActiveMessages) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onExportActiveChatCopy,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isUz) "Chatni nusxalash" else "Copy Chat", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onExportActiveChatShare,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isUz) "Ulashish" else "Share Chat", maxLines = 1)
+                    }
+                }
+            }
+
             threads.forEach { thread ->
                 val isSelected = thread.id == activeThreadId
+                val isRenaming = renamingThreadId == thread.id
                 ElevatedCard(
                     colors = CardDefaults.elevatedCardColors(
                         containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer
@@ -129,40 +165,80 @@ internal fun ThreadsAndMemorySheetContent(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onSelectThread(thread.id) }
+                        .clickable(enabled = !isRenaming) { onSelectThread(thread.id) }
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = thread.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                    if (isRenaming) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = renameDraft,
+                                onValueChange = { renameDraft = it },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
                             )
-                            if (isSelected) {
-                                Text(
-                                    text = if (isUz) "Faol suhbat" else "Active chat",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                            Spacer(Modifier.width(6.dp))
+                            IconButton(
+                                onClick = {
+                                    if (renameDraft.isNotBlank()) {
+                                        onRenameThread(thread.id, renameDraft.trim())
+                                    }
+                                    renamingThreadId = null
+                                }
+                            ) {
+                                Icon(Icons.Default.Check, contentDescription = if (isUz) "Saqlash" else "Save")
                             }
                         }
-                        if (threads.size > 1) {
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = thread.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (isSelected) {
+                                    Text(
+                                        text = if (isUz) "Faol suhbat" else "Active chat",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
                             IconButton(
-                                onClick = { onDeleteThread(thread.id) },
+                                onClick = {
+                                    renamingThreadId = thread.id
+                                    renameDraft = thread.title
+                                },
                                 modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.DeleteOutline,
-                                    contentDescription = if (isUz) "O'chirish" else "Delete",
-                                    modifier = Modifier.size(18.dp)
+                                    Icons.Default.Edit,
+                                    contentDescription = if (isUz) "Nomini o'zgartirish" else "Rename",
+                                    modifier = Modifier.size(16.dp)
                                 )
+                            }
+                            if (threads.size > 1) {
+                                IconButton(
+                                    onClick = { onDeleteThread(thread.id) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.DeleteOutline,
+                                        contentDescription = if (isUz) "O'chirish" else "Delete",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
