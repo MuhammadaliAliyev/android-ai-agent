@@ -462,6 +462,13 @@ internal fun QuickTuningSheetContent(
 
         if (settings.voiceOutputEnabled) {
             SettingSwitchRow(
+                title = if (isUz) "⚡ Gapma-gap tezkor ovoz" else "⚡ Streaming Sentence TTS",
+                subtitle = if (isUz) "Birinchi jumla tayyor bo'lishi bilan darhol o'qiydi"
+                else "Speak the first sentence immediately while text streams",
+                checked = settings.streamingTtsEnabled,
+                onCheckedChange = { enabled -> onUpdate { it.copy(streamingTtsEnabled = enabled) } }
+            )
+            SettingSwitchRow(
                 title = if (isUz) "Cloud AI TTS (${settings.ttsVoiceName})" else "Cloud AI TTS (${settings.ttsVoiceName})",
                 subtitle = if (isUz) "API model (${settings.ttsModelName}) orqali tabiiy ovoz"
                 else "Natural speech via API model (${settings.ttsModelName})",
@@ -480,6 +487,14 @@ internal fun QuickTuningSheetContent(
             else "Google Search grounding and live webpage reader",
             checked = settings.webSearchEnabled,
             onCheckedChange = { enabled -> onUpdate { it.copy(webSearchEnabled = enabled) } }
+        )
+
+        SettingSwitchRow(
+            title = if (isUz) "📳 Yumshoq tebranish" else "📳 Haptic Feedback",
+            subtitle = if (isUz) "Yuborish va mikrofon bosilganda sezgir tebranish"
+            else "Subtle tactile feedback on mic, send, and safety prompts",
+            checked = settings.hapticFeedbackEnabled,
+            onCheckedChange = { enabled -> onUpdate { it.copy(hapticFeedbackEnabled = enabled) } }
         )
 
         Spacer(Modifier.height(16.dp))

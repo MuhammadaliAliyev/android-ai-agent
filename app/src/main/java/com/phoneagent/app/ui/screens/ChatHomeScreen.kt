@@ -116,6 +116,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -133,6 +134,7 @@ import com.phoneagent.app.data.SttEngine
 import com.phoneagent.app.data.ThemeMode
 import com.phoneagent.app.data.VisionMode
 import com.phoneagent.app.overlay.OverlayHudService
+import com.phoneagent.app.system.HapticFeedbackHelper
 import com.phoneagent.app.ui.MainViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -148,6 +150,7 @@ fun ChatHomeScreen(
     onNavigateToTab: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val settings by vm.settings.collectAsState()
     val isUz = settings.language == "uz"
@@ -269,6 +272,7 @@ fun ChatHomeScreen(
     val dispatchGoal: (String) -> Unit = { rawGoal ->
         val clean = rawGoal.trim()
         if ((clean.isNotEmpty() || pendingAttachment != null) && !isRunning) {
+            HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
             if (settings.floatingBubbleEnabled && Settings.canDrawOverlays(context) && pendingAttachment == null) {
                 OverlayHudService.sendAction(context, OverlayHudService.ACTION_SHOW_BUBBLE)
             }
@@ -300,6 +304,7 @@ fun ChatHomeScreen(
     }
 
     val startVoiceCapture: () -> Unit = {
+        HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
         vm.voiceManager.toggleListening(
             langCode = settings.language,
             onResult = handleRecognizedSpeech,
@@ -476,6 +481,11 @@ fun ChatHomeScreen(
     }
 
     // Safety Guardrail Confirmation Dialog
+    LaunchedEffect(pendingConfirmation) {
+        if (pendingConfirmation != null) {
+            HapticFeedbackHelper.performWarning(view, settings.hapticFeedbackEnabled)
+        }
+    }
     pendingConfirmation?.let { pending ->
         AlertDialog(
             onDismissRequest = { vm.resolveConfirmation(false) },
@@ -491,6 +501,7 @@ fun ChatHomeScreen(
             },
             confirmButton = {
                 Button(onClick = {
+                    HapticFeedbackHelper.performConfirm(view, settings.hapticFeedbackEnabled)
                     if (settings.biometricConfirmEnabled) {
                         com.phoneagent.app.safety.BiometricAuthHelper.authenticate(
                             context = context,
@@ -530,12 +541,25 @@ fun ChatHomeScreen(
             partialSpeech = partialSpeech,
             latestAssistantText = latestReply,
             statusMessage = statusMessage,
-            onInterruptAndSpeak = { vm.interruptAndListenInLiveMode() },
-            onFinishListening = { vm.voiceManager.stopListening() },
-            onStopCurrentTurn = { vm.stopAgent() },
-            onTriggerBriefing = { vm.startDailyBriefing() },
+            onInterruptAndSpeak = {
+                HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                vm.interruptAndListenInLiveMode()
+            },
+            onFinishListening = {
+                HapticFeedbackHelper.performConfirm(view, settings.hapticFeedbackEnabled)
+                vm.voiceManager.stopListening()
+            },
+            onStopCurrentTurn = {
+                HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                vm.stopAgent()
+            },
+            onTriggerBriefing = {
+                HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                vm.startDailyBriefing()
+            },
             onMinimizeToChat = { showHandsFreeOverlay = false },
             onEndVoiceMode = {
+                HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
                 showHandsFreeOverlay = false
                 vm.stopLiveMode()
             }
@@ -1563,6 +1587,7 @@ fun ChatHomeScreen(
 
                 FilledIconButton(
                     onClick = {
+                        HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
                         if (vm.voiceManager.hasMicPermission()) {
                             if (settings.floatingBubbleEnabled && Settings.canDrawOverlays(context)) {
                                 OverlayHudService.sendAction(context, OverlayHudService.ACTION_SHOW_BUBBLE)

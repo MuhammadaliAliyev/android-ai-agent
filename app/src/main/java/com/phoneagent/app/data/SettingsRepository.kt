@@ -84,7 +84,9 @@ data class AgentSettings(
     val protectBankingApps: Boolean = true,
     val protectedPackages: List<String> = SafetyGuardrail.DEFAULT_PROTECTED_PACKAGES.sorted(),
     val voiceOutputEnabled: Boolean = true,
+    val streamingTtsEnabled: Boolean = true,
     val autoSendVoice: Boolean = true,
+    val hapticFeedbackEnabled: Boolean = true,
     val shakeToAskEnabled: Boolean = false,
     val floatingBubbleEnabled: Boolean = true,
     val bubbleOnlyDuringTasks: Boolean = true,
@@ -405,7 +407,9 @@ class SettingsRepository(
             protectBankingApps = prefs.getBoolean("protect_banking_apps", true),
             protectedPackages = parsedProtected,
             voiceOutputEnabled = prefs.getBoolean("voice_output", true),
+            streamingTtsEnabled = prefs.getBoolean("streaming_tts_enabled", true),
             autoSendVoice = prefs.getBoolean("auto_send_voice", true),
+            hapticFeedbackEnabled = prefs.getBoolean("haptic_feedback_enabled", true),
             shakeToAskEnabled = prefs.getBoolean("shake_to_ask", false),
             floatingBubbleEnabled = prefs.getBoolean("floating_bubble", true),
             bubbleOnlyDuringTasks = prefs.getBoolean("bubble_only_during_tasks", true),
@@ -451,7 +455,9 @@ class SettingsRepository(
             .putBoolean("protect_banking_apps", updated.protectBankingApps)
             .putString("protected_packages", json.encodeToString(updated.protectedPackages))
             .putBoolean("voice_output", updated.voiceOutputEnabled)
+            .putBoolean("streaming_tts_enabled", updated.streamingTtsEnabled)
             .putBoolean("auto_send_voice", updated.autoSendVoice)
+            .putBoolean("haptic_feedback_enabled", updated.hapticFeedbackEnabled)
             .putBoolean("shake_to_ask", updated.shakeToAskEnabled)
             .putBoolean("floating_bubble", updated.floatingBubbleEnabled)
             .putBoolean("bubble_only_during_tasks", updated.bubbleOnlyDuringTasks)

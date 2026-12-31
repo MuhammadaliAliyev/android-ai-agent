@@ -538,6 +538,19 @@ fun SettingsScreen(vm: MainViewModel) {
                     }
                 )
 
+                if (settings.voiceOutputEnabled) {
+                    SettingSwitchRow(
+                        title = if (isUz) "⚡ Gapma-gap tezkor ovoz (Streaming TTS)" else "⚡ Streaming Sentence TTS",
+                        subtitle = if (isUz) "Javob to'liq tugashini kutmasdan birinchi jumladan darhol gapira boshlaydi"
+                        else "Start speaking the first completed sentence immediately while reply streams",
+                        checked = settings.streamingTtsEnabled,
+                        onCheckedChange = { checked ->
+                            vm.updateSettings { it.copy(streamingTtsEnabled = checked) }
+                        },
+                        switchTag = "streaming_tts_switch"
+                    )
+                }
+
                 Text(
                     text = if (isUz) "Ovoz chiqarish dvigateli (TTS API):" else "Text-to-Speech Engine (TTS API):",
                     style = MaterialTheme.typography.bodyMedium,
@@ -648,6 +661,17 @@ fun SettingsScreen(vm: MainViewModel) {
                         vm.updateSettings { it.copy(shakeToAskEnabled = checked) }
                     },
                     switchTag = "shake_to_ask_switch"
+                )
+
+                SettingSwitchRow(
+                    title = if (isUz) "📳 Yumshoq tebranish (Haptic Feedback)" else "📳 Tactile Haptic Feedback",
+                    subtitle = if (isUz) "Xabar yuborish, mikrofon va xavfsizlik tasdig'ida engil tebranish"
+                    else "Subtle vibration cues on send, mic capture, and safety confirmations",
+                    checked = settings.hapticFeedbackEnabled,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(hapticFeedbackEnabled = checked) }
+                    },
+                    switchTag = "haptic_feedback_switch"
                 )
 
                 HorizontalDivider()
@@ -1364,7 +1388,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { vm.checkForAppUpdate("4.9.0") },
+                        onClick = { vm.checkForAppUpdate("5.0.0") },
                         enabled = !isCheckingUpdate,
                         modifier = Modifier
                             .weight(1f)
@@ -1517,7 +1541,7 @@ fun SettingsScreen(vm: MainViewModel) {
         }
 
         Text(
-            text = "PhoneAgent AI v4.9.0",
+            text = "PhoneAgent AI v5.0.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)

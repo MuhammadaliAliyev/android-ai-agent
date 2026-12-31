@@ -129,6 +129,9 @@ class AgentOrchestrator @Inject constructor(
     @Volatile
     private var stopRequested = false
 
+    @Volatile
+    private var activeTurnUsedStreamingTts = false
+
     internal fun buildMemoryContextBlock(): String {
         val memories = settingsRepo.userMemories.value.take(15)
         if (memories.isEmpty()) return ""
@@ -326,7 +329,7 @@ Safety Rule:
 
         activeJob = orchestratorScope.launch {
             val threadId = settingsRepo.activeThreadId.value
-            val priorContext = chatMessageDao.getRecent(limit = 12).filter { it.threadId == threadId }.takeLast(6)
+            val priorContext = chatMessageDao.getRecent(limit = 16).filter { it.threadId == threadId }.takeLast(8)
             chatMessageDao.insert(ChatMessageEntity(isUser = true, text = displayUserText, threadId = threadId))
             settingsRepo.touchThread(threadId, firstUserMessage = displayUserText)
 
@@ -349,23 +352,27 @@ Safety Rule:
             )
             settingsRepo.touchThread(threadId)
 
+            val usedStreamTts = activeTurnUsedStreamingTts
+            activeTurnUsedStreamingTts = false
             val shouldResumeLive = _isLiveMode.value && !stopRequested
-            if (settingsRepo.settings.value.voiceOutputEnabled || shouldResumeLive) {
+            val onSpeechDone: () -> Unit = {
+                if (_isLiveMode.value && !stopRequested) {
+                    orchestratorScope.launch {
+                        delay(450)
+                        listenNextLiveTurn()
+                    }
+                }
+            }
+            if (usedStreamTts) {
+                voiceManager.finishStreamingSpeech(
+                    onAllDone = if (shouldResumeLive) onSpeechDone else null
+                )
+            } else if (settingsRepo.settings.value.voiceOutputEnabled || shouldResumeLive) {
                 voiceManager.speak(
                     text = result,
                     langCode = settingsRepo.settings.value.language,
-                    onDone = {
-                        if (_isLiveMode.value && !stopRequested) {
-                            orchestratorScope.launch {
-                                delay(450)
-                                listenNextLiveTurn()
-                            }
-                        }
-                    }
+                    onDone = onSpeechDone
                 )
-            } else if (shouldResumeLive) {
-                delay(450)
-                listenNextLiveTurn()
             }
         }
     }
@@ -527,7 +534,11 @@ Return ONLY valid JSON: {"thought":"screen analysis","action":"chat","params":{}
             )
             settingsRepo.touchThread(threadId)
 
-            if (settingsRepo.settings.value.voiceOutputEnabled) {
+            val usedStreamTts = activeTurnUsedStreamingTts
+            activeTurnUsedStreamingTts = false
+            if (usedStreamTts) {
+                voiceManager.finishStreamingSpeech()
+            } else if (settingsRepo.settings.value.voiceOutputEnabled) {
                 voiceManager.speak(summary, settingsRepo.settings.value.language)
             }
         }
@@ -537,6 +548,7 @@ Return ONLY valid JSON: {"thought":"screen analysis","action":"chat","params":{}
         val cfg = settingsRepo.settings.value
         val isUz = cfg.language == "uz"
         stopRequested = false
+        activeTurnUsedStreamingTts = false
         _isRunning.value = true
         _isVisionActive.value = false
         _streamingReply.value = ""
@@ -557,20 +569,47 @@ Return ONLY valid JSON: {"thought":"screen analysis","action":"chat","params":{}
             if (cfg.streamingChatEnabled && provider is com.phoneagent.app.llm.CloudApiProvider) {
                 val sys = "You are PhoneAgent AI summarizing the user's phone notifications clearly and concisely in $replyLang. " +
                     "Use clean Markdown bullets. Do NOT output JSON.$memoryNote"
+                val enableStreamTts = cfg.streamingTtsEnabled && (cfg.voiceOutputEnabled || _isLiveMode.value)
+                val extractor = if (enableStreamTts) com.phoneagent.app.voice.StreamingSentenceExtractor() else null
+                var startedTts = false
                 val streamRes = provider.streamChatReply(
                     systemPrompt = sys,
                     userPrompt = digestPrompt,
                     onPartialText = { partial ->
-                        if (!stopRequested) _streamingReply.value = partial
+                        if (!stopRequested) {
+                            _streamingReply.value = partial
+                            if (extractor != null) {
+                                val sentences = extractor.feed(partial)
+                                if (sentences.isNotEmpty()) {
+                                    if (!startedTts) {
+                                        startedTts = true
+                                        voiceManager.beginStreamingSpeech(cfg.language)
+                                    }
+                                    sentences.forEach { voiceManager.enqueueStreamingSentence(it) }
+                                }
+                            }
+                        }
                     }
                 )
                 val streamed = streamRes.getOrNull()?.trim().orEmpty()
                 if (streamed.isNotBlank()) {
+                    if (extractor != null && !stopRequested) {
+                        val tail = extractor.flushRemaining(streamed)
+                        if (!tail.isNullOrBlank()) {
+                            if (!startedTts) {
+                                startedTts = true
+                                voiceManager.beginStreamingSpeech(cfg.language)
+                            }
+                            voiceManager.enqueueStreamingSentence(tail)
+                        }
+                        if (startedTts) activeTurnUsedStreamingTts = true
+                    }
                     _streamingReply.value = ""
                     recordStep(_currentGoal.value, 1, "Notification digest (${notifications.size})", "chat", "SUCCESS")
                     updateStatus(if (isUz) "Tayyor" else "Ready")
                     return streamed
                 }
+                if (startedTts) voiceManager.stopSpeaking()
                 _streamingReply.value = ""
             }
 
@@ -626,7 +665,11 @@ Return ONLY valid JSON: {"thought":"notification digest","action":"chat","params
             )
             settingsRepo.touchThread(threadId)
 
-            if (settingsRepo.settings.value.voiceOutputEnabled) {
+            val usedStreamTts = activeTurnUsedStreamingTts
+            activeTurnUsedStreamingTts = false
+            if (usedStreamTts) {
+                voiceManager.finishStreamingSpeech()
+            } else if (settingsRepo.settings.value.voiceOutputEnabled) {
                 voiceManager.speak(briefing, settingsRepo.settings.value.language)
             }
         }
@@ -636,6 +679,7 @@ Return ONLY valid JSON: {"thought":"notification digest","action":"chat","params
         val cfg = settingsRepo.settings.value
         val isUz = cfg.language == "uz"
         stopRequested = false
+        activeTurnUsedStreamingTts = false
         _isRunning.value = true
         _isVisionActive.value = false
         _streamingReply.value = ""
@@ -662,20 +706,47 @@ Return ONLY valid JSON: {"thought":"notification digest","action":"chat","params
             if (cfg.streamingChatEnabled && provider is com.phoneagent.app.llm.CloudApiProvider) {
                 val sys = "You are PhoneAgent AI delivering a warm, concise 30-second daily briefing in $replyLang. " +
                     "Use short readable bullet points suitable for voice playback. Do NOT output JSON.$memoryNote"
+                val enableStreamTts = cfg.streamingTtsEnabled && (cfg.voiceOutputEnabled || _isLiveMode.value)
+                val extractor = if (enableStreamTts) com.phoneagent.app.voice.StreamingSentenceExtractor() else null
+                var startedTts = false
                 val streamRes = provider.streamChatReply(
                     systemPrompt = sys,
                     userPrompt = prompt,
                     onPartialText = { partial ->
-                        if (!stopRequested) _streamingReply.value = partial
+                        if (!stopRequested) {
+                            _streamingReply.value = partial
+                            if (extractor != null) {
+                                val sentences = extractor.feed(partial)
+                                if (sentences.isNotEmpty()) {
+                                    if (!startedTts) {
+                                        startedTts = true
+                                        voiceManager.beginStreamingSpeech(cfg.language)
+                                    }
+                                    sentences.forEach { voiceManager.enqueueStreamingSentence(it) }
+                                }
+                            }
+                        }
                     }
                 )
                 val streamed = streamRes.getOrNull()?.trim().orEmpty()
                 if (streamed.isNotBlank()) {
+                    if (extractor != null && !stopRequested) {
+                        val tail = extractor.flushRemaining(streamed)
+                        if (!tail.isNullOrBlank()) {
+                            if (!startedTts) {
+                                startedTts = true
+                                voiceManager.beginStreamingSpeech(cfg.language)
+                            }
+                            voiceManager.enqueueStreamingSentence(tail)
+                        }
+                        if (startedTts) activeTurnUsedStreamingTts = true
+                    }
                     _streamingReply.value = ""
                     recordStep(_currentGoal.value, 1, "Daily briefing generated", "chat", "SUCCESS")
                     updateStatus(if (isUz) "Tayyor" else "Ready")
                     return streamed
                 }
+                if (startedTts) voiceManager.stopSpeaking()
                 _streamingReply.value = ""
             }
 
@@ -751,6 +822,7 @@ Return ONLY valid JSON: {"thought":"daily briefing","action":"chat","params":{},
 
     fun stop() {
         stopRequested = true
+        activeTurnUsedStreamingTts = false
         _isLiveMode.value = false
         _isVisionActive.value = false
         _streamingReply.value = ""
@@ -775,6 +847,7 @@ Return ONLY valid JSON: {"thought":"daily briefing","action":"chat","params":{},
         val isUz = cfg.language == "uz"
 
         stopRequested = false
+        activeTurnUsedStreamingTts = false
         _isRunning.value = true
         _isVisionActive.value = false
         _streamingReply.value = ""
@@ -792,10 +865,9 @@ Return ONLY valid JSON: {"thought":"daily briefing","action":"chat","params":{},
         var lastUiSignature = ""
         var sameUiCount = 0
         val maxSteps = cfg.maxSteps
-        val conversationSummary = priorConversation.takeLast(6).joinToString("\n") { msg ->
-            val role = if (msg.isUser) "User" else "Assistant"
-            "$role: ${msg.text.take(220)}"
-        }
+        val conversationSummary = com.phoneagent.app.voice.SmartContextCompressor.buildCompactHistory(
+            messages = priorConversation
+        )
 
         try {
             // v4.3: Direct multimodal attachment analysis (Image, PDF render, or Text/JSON/CSV file)
@@ -844,7 +916,7 @@ Return ONLY valid JSON: {"thought":"attachment analysis","action":"chat","params
                 return answer
             }
 
-            // v3.8: Fast SSE streaming path for pure conversational chat when CloudApiProvider is active
+            // v3.8 + v5.0: Fast SSE streaming + Streaming Sentence TTS for pure conversational chat
             if (cfg.streamingChatEnabled && isPureConversationalPrompt(userGoal)) {
                 val initialProvider = llmRouter.activeProvider(1, requiresVision = false)
                 if (initialProvider is com.phoneagent.app.llm.CloudApiProvider) {
@@ -862,21 +934,52 @@ Return ONLY valid JSON: {"thought":"attachment analysis","action":"chat","params
                         append("User: ")
                         append(userGoal)
                     }
+                    val enableStreamTts = cfg.streamingTtsEnabled && (cfg.voiceOutputEnabled || _isLiveMode.value)
+                    val sentenceExtractor = if (enableStreamTts) com.phoneagent.app.voice.StreamingSentenceExtractor() else null
+                    var startedStreamTts = false
                     val streamRes = initialProvider.streamChatReply(
                         systemPrompt = chatSys,
                         userPrompt = chatPrompt,
                         onPartialText = { partial ->
                             if (!stopRequested) {
                                 _streamingReply.value = partial
+                                if (sentenceExtractor != null) {
+                                    val readySentences = sentenceExtractor.feed(partial)
+                                    if (readySentences.isNotEmpty()) {
+                                        if (!startedStreamTts) {
+                                            startedStreamTts = true
+                                            voiceManager.beginStreamingSpeech(cfg.language)
+                                        }
+                                        readySentences.forEach { s ->
+                                            voiceManager.enqueueStreamingSentence(s)
+                                        }
+                                    }
+                                }
                             }
                         }
                     )
                     val streamedText = streamRes.getOrNull()?.trim().orEmpty()
                     if (streamedText.isNotBlank()) {
+                        if (sentenceExtractor != null && !stopRequested) {
+                            val tail = sentenceExtractor.flushRemaining(streamedText)
+                            if (!tail.isNullOrBlank()) {
+                                if (!startedStreamTts) {
+                                    startedStreamTts = true
+                                    voiceManager.beginStreamingSpeech(cfg.language)
+                                }
+                                voiceManager.enqueueStreamingSentence(tail)
+                            }
+                            if (startedStreamTts) {
+                                activeTurnUsedStreamingTts = true
+                            }
+                        }
                         _streamingReply.value = ""
                         recordStep(userGoal, 1, "Streaming conversational reply", "chat", "SUCCESS")
                         updateStatus(if (isUz) "Tayyor" else "Ready")
                         return streamedText
+                    }
+                    if (startedStreamTts) {
+                        voiceManager.stopSpeaking()
                     }
                     _streamingReply.value = ""
                 }

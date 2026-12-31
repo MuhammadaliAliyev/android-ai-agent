@@ -53,6 +53,14 @@ class VoiceManager @Inject constructor(
     private var mediaPlayer: MediaPlayer? = null
     private var activeAudioFocusRequest: AudioFocusRequest? = null
 
+    // v5.0: Sequential sentence queue for low-latency Streaming Sentence TTS
+    private val streamingQueue = ArrayDeque<String>()
+    private var streamingSessionActive = false
+    private var streamingStreamFinished = false
+    private var streamingPlayingChunk = false
+    private var streamingLangCode = "uz"
+    private var streamingOnAllDone: (() -> Unit)? = null
+
     private var speechRecognizer: SpeechRecognizer? = null
     private var latestPartialTranscript: String = ""
 
@@ -168,16 +176,90 @@ class VoiceManager @Inject constructor(
         runCatching { engine.setSpeechRate(settingsRepo.settings.value.ttsSpeed) }
     }
 
-    fun speak(
-        text: String,
-        langCode: String = "uz",
-        onDone: (() -> Unit)? = null
-    ) {
-        val cleanText = text.trim().take(CloudTtsProvider.MAX_TTS_CHARS)
-        if (cleanText.isBlank()) {
-            onDone?.let { runOnMain(it) }
+    private fun resetStreamingQueueInternal() {
+        streamingQueue.clear()
+        streamingSessionActive = false
+        streamingStreamFinished = false
+        streamingPlayingChunk = false
+        streamingOnAllDone = null
+    }
+
+    /**
+     * Starts a low-latency Streaming Sentence TTS session (v5.0).
+     * Sentences pushed via [enqueueStreamingSentence] begin speaking immediately while the LLM
+     * continues streaming subsequent text. Works with both Android TTS and Cloud AI TTS.
+     */
+    fun beginStreamingSpeech(langCode: String = "uz") {
+        runOnMain {
+            resetStreamingQueueInternal()
+            currentTtsOnDone = null
+            stopCloudPlaybackInternal()
+            runCatching { tts?.stop() }
+            streamingSessionActive = true
+            streamingStreamFinished = false
+            streamingPlayingChunk = false
+            streamingLangCode = langCode
+            streamingOnAllDone = null
+        }
+    }
+
+    fun enqueueStreamingSentence(sentence: String) {
+        val cleanText = StreamingSentenceExtractor.sanitizeForSpeech(sentence)
+            .take(CloudTtsProvider.MAX_TTS_CHARS)
+            .trim()
+        if (cleanText.isBlank()) return
+        runOnMain {
+            if (!streamingSessionActive) return@runOnMain
+            streamingQueue.addLast(cleanText)
+            if (!streamingPlayingChunk) {
+                playNextStreamingChunk()
+            }
+        }
+    }
+
+    fun finishStreamingSpeech(onAllDone: (() -> Unit)? = null) {
+        runOnMain {
+            if (!streamingSessionActive) {
+                onAllDone?.invoke()
+                return@runOnMain
+            }
+            streamingStreamFinished = true
+            streamingOnAllDone = onAllDone
+            if (!streamingPlayingChunk && streamingQueue.isEmpty()) {
+                streamingSessionActive = false
+                streamingStreamFinished = false
+                val cb = streamingOnAllDone
+                streamingOnAllDone = null
+                cb?.invoke()
+            }
+        }
+    }
+
+    private fun playNextStreamingChunk() {
+        if (!streamingSessionActive) return
+        val next = streamingQueue.removeFirstOrNull()
+        if (next == null) {
+            streamingPlayingChunk = false
+            if (streamingStreamFinished) {
+                streamingSessionActive = false
+                streamingStreamFinished = false
+                val cb = streamingOnAllDone
+                streamingOnAllDone = null
+                cb?.invoke()
+            }
             return
         }
+        streamingPlayingChunk = true
+        speakSingleChunk(next, streamingLangCode) {
+            playNextStreamingChunk()
+        }
+    }
+
+    private fun speakSingleChunk(
+        cleanText: String,
+        langCode: String,
+        onDone: (() -> Unit)?
+    ) {
         val cfg = settingsRepo.settings.value
         val useCloudTts = cfg.ttsEngine == TtsEngine.CLOUD_AI && cfg.apiKey.isNotBlank()
         if (useCloudTts) {
@@ -185,6 +267,22 @@ class VoiceManager @Inject constructor(
         } else {
             speakWithAndroidTts(cleanText, langCode, onDone)
         }
+    }
+
+    fun speak(
+        text: String,
+        langCode: String = "uz",
+        onDone: (() -> Unit)? = null
+    ) {
+        runOnMain { resetStreamingQueueInternal() }
+        val cleanText = StreamingSentenceExtractor.sanitizeForSpeech(text)
+            .ifBlank { text.trim() }
+            .take(CloudTtsProvider.MAX_TTS_CHARS)
+        if (cleanText.isBlank()) {
+            onDone?.let { runOnMain(it) }
+            return
+        }
+        speakSingleChunk(cleanText, langCode, onDone)
     }
 
     private fun speakWithCloudTts(
@@ -355,6 +453,7 @@ class VoiceManager @Inject constructor(
 
     fun stopSpeaking() {
         runOnMain {
+            resetStreamingQueueInternal()
             currentTtsOnDone = null
             stopCloudPlaybackInternal()
             runCatching { tts?.stop() }
