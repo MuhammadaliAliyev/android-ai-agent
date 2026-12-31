@@ -173,6 +173,9 @@ class SettingsRepository(
     private val _threadUsageStats = MutableStateFlow(loadThreadUsageStats())
     val threadUsageStats: StateFlow<Map<Long, ApiUsageStats>> = _threadUsageStats
 
+    private val _threadDrafts = MutableStateFlow(loadThreadDrafts())
+    val threadDrafts: StateFlow<Map<Long, String>> = _threadDrafts
+
     private val _chatThreads = MutableStateFlow(loadChatThreads())
     val chatThreads: StateFlow<List<ChatThread>> = _chatThreads
 
@@ -298,6 +301,43 @@ class SettingsRepository(
         if (_threadUsageStats.value.containsKey(threadId)) {
             saveThreadUsageStats(_threadUsageStats.value - threadId)
         }
+        if (_threadDrafts.value.containsKey(threadId)) {
+            persistThreadDrafts(_threadDrafts.value - threadId)
+        }
+    }
+
+    private fun loadThreadDrafts(): Map<Long, String> {
+        val raw = prefs.getString("thread_drafts", null)
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val decoded = json.decodeFromString<Map<String, String>>(raw)
+            decoded.mapNotNull { (k, v) -> k.toLongOrNull()?.let { it to v } }
+                .filter { it.second.isNotBlank() }
+                .toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun persistThreadDrafts(map: Map<Long, String>) {
+        val bounded = map.entries
+            .filter { it.value.isNotBlank() }
+            .take(30)
+            .associate { (k, v) -> k.toString() to v.take(2000) }
+        prefs.edit().putString("thread_drafts", json.encodeToString(bounded)).apply()
+        _threadDrafts.value = bounded.mapNotNull { (k, v) -> k.toLongOrNull()?.let { it to v } }.toMap()
+    }
+
+    fun getThreadDraft(threadId: Long): String = _threadDrafts.value[threadId].orEmpty()
+
+    fun saveThreadDraft(threadId: Long, draft: String) {
+        val bounded = draft.take(2000)
+        val existing = _threadDrafts.value[threadId].orEmpty()
+        if (bounded == existing) return
+        val next = if (bounded.isBlank()) {
+            _threadDrafts.value - threadId
+        } else {
+            _threadDrafts.value + (threadId to bounded)
+        }
+        persistThreadDrafts(next)
     }
 
     private fun loadUserMemories(): List<UserMemoryFact> {

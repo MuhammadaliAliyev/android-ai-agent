@@ -189,7 +189,8 @@ fun ChatHomeScreen(
     val accessibilityConnected by AgentAccessibilityService.isConnected.collectAsState()
     val overlayServiceActive by OverlayHudService.isRunningService.collectAsState()
 
-    var input by rememberSaveable { mutableStateOf("") }
+    var input by rememberSaveable { mutableStateOf(vm.getThreadDraft(activeThreadId)) }
+    var loadedDraftThreadId by remember { mutableStateOf(activeThreadId) }
     var micPermissionDeniedBanner by remember { mutableStateOf(false) }
     var pendingLiveStartAfterPermission by remember { mutableStateOf(false) }
     var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
@@ -208,6 +209,21 @@ fun ChatHomeScreen(
     var editingUserMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editingUserText by remember { mutableStateOf("") }
     var copiedMsgId by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(activeThreadId) {
+        if (loadedDraftThreadId != activeThreadId) {
+            vm.saveThreadDraft(loadedDraftThreadId, input)
+            input = vm.getThreadDraft(activeThreadId)
+            loadedDraftThreadId = activeThreadId
+        }
+    }
+
+    LaunchedEffect(activeThreadId, input) {
+        if (loadedDraftThreadId == activeThreadId) {
+            delay(250)
+            vm.saveThreadDraft(activeThreadId, input)
+        }
+    }
 
     LaunchedEffect(isLiveMode) {
         showHandsFreeOverlay = isLiveMode
@@ -278,6 +294,7 @@ fun ChatHomeScreen(
         val clean = rawGoal.trim()
         if ((clean.isNotEmpty() || pendingAttachment != null) && !isRunning) {
             HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+            vm.saveThreadDraft(activeThreadId, "")
             if (settings.floatingBubbleEnabled && Settings.canDrawOverlays(context) && pendingAttachment == null) {
                 OverlayHudService.sendAction(context, OverlayHudService.ACTION_SHOW_BUBBLE)
             }
@@ -1219,6 +1236,44 @@ fun ChatHomeScreen(
                                 onSpeak = {},
                                 onRetry = {}
                             )
+                        }
+                    }
+
+                    // 0-token Smart Follow-Up Suggestion Chips below latest AI reply (v5.4)
+                    val latestReplyMsg = conversation.lastOrNull()
+                    if (!isRunning &&
+                        streamingReply.isBlank() &&
+                        latestReplyMsg != null &&
+                        !latestReplyMsg.isUser &&
+                        !latestReplyMsg.isError &&
+                        latestReplyMsg.id > 0L
+                    ) {
+                        val followUps = com.phoneagent.app.data.SmartFollowUpGenerator.suggest(
+                            assistantReply = latestReplyMsg.text,
+                            isUz = isUz
+                        )
+                        if (followUps.isNotEmpty()) {
+                            item(key = "smart_follow_ups_${latestReplyMsg.id}") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    followUps.forEachIndexed { idx, chip ->
+                                        AssistChip(
+                                            onClick = { dispatchGoal(chip.prompt) },
+                                            label = {
+                                                Text(
+                                                    text = chip.label,
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("follow_up_chip_$idx")
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
