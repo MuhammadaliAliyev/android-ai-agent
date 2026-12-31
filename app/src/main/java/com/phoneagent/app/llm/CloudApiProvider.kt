@@ -345,17 +345,19 @@ class CloudApiProvider @Inject constructor(
                         if (!retryResp.isSuccessful) {
                             error("Gemini Stream (${retryResp.code}): ${retryResp.body?.string().orEmpty().take(240)}")
                         }
-                        return consumeGeminiSseStream(retryResp, usedFallback, onPartialText)
+                        return consumeGeminiSseStream(retryResp, systemPrompt, userPrompt, usedFallback, onPartialText)
                     }
                 }
                 error("Gemini Stream (${resp.code}): ${errBody.take(240)}")
             }
-            return consumeGeminiSseStream(resp, usedFallback, onPartialText)
+            return consumeGeminiSseStream(resp, systemPrompt, userPrompt, usedFallback, onPartialText)
         }
     }
 
     private fun consumeGeminiSseStream(
         resp: okhttp3.Response,
+        systemPrompt: String,
+        userPrompt: String,
         usedFallback: Boolean,
         onPartialText: (String) -> Unit
     ): String {
@@ -382,13 +384,15 @@ class CloudApiProvider @Inject constructor(
             if (parsed.completionTokens > 0L) completionTokens = parsed.completionTokens
         }
 
+        val mainText = acc.toString().trim()
+        val effectivePromptTokens = if (promptTokens > 0L) promptTokens else estimateTokenCount(systemPrompt, userPrompt)
+        val effectiveCompletionTokens = if (completionTokens > 0L) completionTokens else estimateTokenCount(mainText)
         settingsRepo.recordApiUsage(
-            promptTokens = promptTokens,
-            completionTokens = completionTokens,
+            promptTokens = effectivePromptTokens,
+            completionTokens = effectiveCompletionTokens,
             usedVision = false,
             usedFallback = usedFallback
         )
-        val mainText = acc.toString().trim()
         if (mainText.isBlank() || groundingSources.isEmpty()) return mainText
         val isUz = settingsRepo.settings.value.language == "uz"
         val header = if (isUz) "\n\n### 🌐 Manbalar" else "\n\n### 🌐 Sources"
@@ -542,14 +546,23 @@ class CloudApiProvider @Inject constructor(
                 if (parsed.completionTokens > 0L) completionTokens = parsed.completionTokens
             }
 
+            val mainText = acc.toString().trim()
+            val effectivePromptTokens = if (promptTokens > 0L) promptTokens else estimateTokenCount(systemPrompt, userPrompt)
+            val effectiveCompletionTokens = if (completionTokens > 0L) completionTokens else estimateTokenCount(mainText)
             settingsRepo.recordApiUsage(
-                promptTokens = promptTokens,
-                completionTokens = completionTokens,
+                promptTokens = effectivePromptTokens,
+                completionTokens = effectiveCompletionTokens,
                 usedVision = false,
                 usedFallback = usedFallback
             )
-            return acc.toString().trim()
+            return mainText
         }
+    }
+
+    private fun estimateTokenCount(vararg texts: String): Long {
+        val totalChars = texts.sumOf { it.length }
+        if (totalChars <= 0) return 0L
+        return ((totalChars + 3) / 4).toLong().coerceAtLeast(1L)
     }
 
     internal data class SseChunk(

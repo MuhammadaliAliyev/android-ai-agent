@@ -163,7 +163,10 @@ class MainActivity : ComponentActivity() {
                                     vm = vm,
                                     onNavigateToTab = { nextTab -> selectedTab = nextTab }
                                 )
-                                1 -> PermissionsWizardScreen(vm = vm)
+                                1 -> PermissionsWizardScreen(
+                                    vm = vm,
+                                    onNavigateToSettings = { selectedTab = 2 }
+                                )
                                 2 -> SettingsScreen(vm = vm)
                                 3 -> ActionLogsScreen(
                                     vm = vm,
@@ -180,6 +183,15 @@ class MainActivity : ComponentActivity() {
                                     }
                                 )
                             }
+                        }
+
+                        val onboardingDone by vm.onboardingCompleted.collectAsState()
+                        if (!onboardingDone) {
+                            com.phoneagent.app.ui.screens.QuickSetupWizardDialog(
+                                vm = vm,
+                                onOpenPermissionsTab = { selectedTab = 1 },
+                                onFinish = { vm.markOnboardingCompleted() }
+                            )
                         }
                     }
                 }

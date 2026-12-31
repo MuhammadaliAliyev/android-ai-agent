@@ -99,6 +99,8 @@ fun SettingsScreen(vm: MainViewModel) {
     val availableModels by vm.availableModels.collectAsState()
     val modelsFetchStatus by vm.modelsFetchStatus.collectAsState()
     val usageStats by vm.usageStats.collectAsState()
+    val threadUsageStats by vm.threadUsageStats.collectAsState()
+    val chatThreads by vm.chatThreads.collectAsState()
     val isCheckingUpdate by vm.isCheckingUpdate.collectAsState()
     val updateCheckResult by vm.updateCheckResult.collectAsState()
     val updateCheckError by vm.updateCheckError.collectAsState()
@@ -1385,6 +1387,51 @@ fun SettingsScreen(vm: MainViewModel) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                val nonEmptyThreadUsage = chatThreads
+                    .map { t -> t to (threadUsageStats[t.id] ?: com.phoneagent.app.data.ApiUsageStats()) }
+                    .filter { (_, st) -> st.totalRequests > 0L || st.ttsCalls > 0L }
+                    .sortedByDescending { (_, st) -> st.totalTokens }
+
+                if (nonEmptyThreadUsage.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text(
+                        text = if (isUz) "💬 Suhbatlar bo'yicha sarf:" else "💬 Per-Chat Breakdown:",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    nonEmptyThreadUsage.take(10).forEach { (thread, st) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = thread.title,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (isUz) {
+                                        "${st.totalRequests} so'rov • ${st.totalTokens} token (${st.promptTokens}↗ / ${st.completionTokens}↘) • 👁 ${st.visionCalls} • 🔊 ${st.ttsCalls}"
+                                    } else {
+                                        "${st.totalRequests} req • ${st.totalTokens} tok (${st.promptTokens}↗ / ${st.completionTokens}↘) • 👁 ${st.visionCalls} • 🔊 ${st.ttsCalls}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(
+                                onClick = { vm.resetThreadUsageStats(thread.id) },
+                                modifier = Modifier.testTag("reset_thread_usage_${thread.id}")
+                            ) {
+                                Text(if (isUz) "0" else "Reset", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -1442,7 +1489,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { vm.checkForAppUpdate("5.1.0") },
+                        onClick = { vm.checkForAppUpdate("5.2.0") },
                         enabled = !isCheckingUpdate,
                         modifier = Modifier
                             .weight(1f)
@@ -1595,7 +1642,7 @@ fun SettingsScreen(vm: MainViewModel) {
         }
 
         Text(
-            text = "PhoneAgent AI v5.1.0",
+            text = "PhoneAgent AI v5.2.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)

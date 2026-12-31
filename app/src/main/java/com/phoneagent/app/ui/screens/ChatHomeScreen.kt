@@ -167,6 +167,8 @@ fun ChatHomeScreen(
     val streamingReply by vm.streamingReply.collectAsState()
     val chatThreads by vm.chatThreads.collectAsState()
     val activeThreadId by vm.activeThreadId.collectAsState()
+    val usageStats by vm.usageStats.collectAsState()
+    val threadUsageStats by vm.threadUsageStats.collectAsState()
     val userMemories by vm.userMemories.collectAsState()
     val pendingAttachment by vm.pendingAttachment.collectAsState()
     val isLoadingAttachment by vm.isLoadingAttachment.collectAsState()
@@ -197,6 +199,7 @@ fun ChatHomeScreen(
     var showThreadsMemorySheet by remember { mutableStateOf(false) }
     var showChatSearchSheet by remember { mutableStateOf(false) }
     var showBookmarksSheet by remember { mutableStateOf(false) }
+    var showChatStatsDialog by remember { mutableStateOf(false) }
     var showExportChatDialog by remember { mutableStateOf(false) }
     var showNotifAccessDialog by remember { mutableStateOf(false) }
     var showHandsFreeOverlay by remember { mutableStateOf(false) }
@@ -687,6 +690,72 @@ fun ChatHomeScreen(
         }
     }
 
+    // Active Chat vs Overall Token & Usage Breakdown Dialog (v5.2)
+    if (showChatStatsDialog) {
+        val currentStats = threadUsageStats[activeThreadId] ?: com.phoneagent.app.data.ApiUsageStats()
+        val activeTitle = chatThreads.firstOrNull { it.id == activeThreadId }?.title
+            ?: if (isUz) "Joriy suhbat" else "Current chat"
+        AlertDialog(
+            onDismissRequest = { showChatStatsDialog = false },
+            title = {
+                Text(if (isUz) "📊 Token va foydalanish statistikasi" else "📊 Token & Usage Stats")
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (isUz) "💬 Joriy suhbat: $activeTitle" else "💬 Current chat: $activeTitle",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = if (isUz) {
+                            "• So'rovlar: ${currentStats.totalRequests}\n" +
+                                "• Jami tokenlar: ${currentStats.totalTokens} (Kirish: ${currentStats.promptTokens}, Chiqish: ${currentStats.completionTokens})\n" +
+                                "• Vision: ${currentStats.visionCalls} • Cloud TTS: ${currentStats.ttsCalls} • Zaxira: ${currentStats.fallbackSaves}"
+                        } else {
+                            "• Requests: ${currentStats.totalRequests}\n" +
+                                "• Total tokens: ${currentStats.totalTokens} (In: ${currentStats.promptTokens}, Out: ${currentStats.completionTokens})\n" +
+                                "• Vision: ${currentStats.visionCalls} • Cloud TTS: ${currentStats.ttsCalls} • Fallbacks: ${currentStats.fallbackSaves}"
+                        },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    HorizontalDivider()
+                    Text(
+                        text = if (isUz) "🌐 Barcha suhbatlar (Umumiy)" else "🌐 All chats (Overall)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (isUz) {
+                            "• So'rovlar: ${usageStats.totalRequests}\n" +
+                                "• Jami tokenlar: ${usageStats.totalTokens} (Kirish: ${usageStats.promptTokens}, Chiqish: ${usageStats.completionTokens})\n" +
+                                "• Vision: ${usageStats.visionCalls} • Cloud TTS: ${usageStats.ttsCalls} • Zaxira: ${usageStats.fallbackSaves}"
+                        } else {
+                            "• Requests: ${usageStats.totalRequests}\n" +
+                                "• Total tokens: ${usageStats.totalTokens} (In: ${usageStats.promptTokens}, Out: ${usageStats.completionTokens})\n" +
+                                "• Vision: ${usageStats.visionCalls} • Cloud TTS: ${usageStats.ttsCalls} • Fallbacks: ${usageStats.fallbackSaves}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showChatStatsDialog = false }) {
+                    Text(if (isUz) "Yopish" else "Close")
+                }
+            },
+            dismissButton = if (currentStats.totalRequests > 0L || currentStats.ttsCalls > 0L) {
+                {
+                    TextButton(onClick = { vm.resetThreadUsageStats(activeThreadId) }) {
+                        Text(if (isUz) "Bu chatni 0 ga tushirish" else "Reset This Chat")
+                    }
+                }
+            } else null
+        )
+    }
+
     // Multi-Chat Threads, Encrypted Personal Memory & Screen Q&A Sheet (v3.9+)
     if (showThreadsMemorySheet) {
         ModalBottomSheet(onDismissRequest = { showThreadsMemorySheet = false }) {
@@ -695,6 +764,7 @@ fun ChatHomeScreen(
                 threads = chatThreads,
                 activeThreadId = activeThreadId,
                 memories = userMemories,
+                threadUsageStats = threadUsageStats,
                 hasActiveMessages = conversation.isNotEmpty(),
                 onSelectThread = { id ->
                     vm.selectChatThread(id)
@@ -706,6 +776,7 @@ fun ChatHomeScreen(
                 },
                 onRenameThread = { id, title -> vm.renameChatThread(id, title) },
                 onDeleteThread = { id -> vm.deleteChatThread(id) },
+                onResetThreadUsage = { id -> vm.resetThreadUsageStats(id) },
                 onExportActiveChatCopy = {
                     copyToDeviceClipboard(context, vm.exportActiveConversationMarkdown())
                     showThreadsMemorySheet = false
@@ -957,6 +1028,22 @@ fun ChatHomeScreen(
                     Text(savedLabel, style = MaterialTheme.typography.labelMedium)
                 },
                 modifier = Modifier.testTag("bookmarks_chip")
+            )
+
+            // 1-tap Active Chat Token & Usage Breakdown chip (v5.2)
+            val activeStats = threadUsageStats[activeThreadId] ?: com.phoneagent.app.data.ApiUsageStats()
+            AssistChip(
+                onClick = { showChatStatsDialog = true },
+                label = {
+                    val tokText = com.phoneagent.app.data.ApiUsageStats.formatCompact(activeStats.totalTokens)
+                    val chipText = if (activeStats.totalRequests > 0L) {
+                        if (isUz) "📊 $tokText tok" else "📊 $tokText tok"
+                    } else {
+                        if (isUz) "📊 Sarf" else "📊 Usage"
+                    }
+                    Text(chipText, style = MaterialTheme.typography.labelMedium)
+                },
+                modifier = Modifier.testTag("chat_usage_chip")
             )
 
             // 1-tap Notification Digest chip ("🔔 Xabarlar") — runs on demand with zero battery drain (v4.6)

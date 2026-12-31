@@ -62,7 +62,10 @@ import com.phoneagent.app.ui.MainViewModel
 import androidx.compose.ui.platform.testTag
 
 @Composable
-fun PermissionsWizardScreen(vm: MainViewModel) {
+fun PermissionsWizardScreen(
+    vm: MainViewModel,
+    onNavigateToSettings: () -> Unit = {}
+) {
     val context = LocalContext.current
     val settings by vm.settings.collectAsState()
     val isUz = settings.language == "uz"
@@ -75,6 +78,7 @@ fun PermissionsWizardScreen(vm: MainViewModel) {
 
     var refreshTick by remember { mutableIntStateOf(0) }
     var micTestResult by remember { mutableStateOf("") }
+    var showHealthReport by remember { mutableStateOf(false) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -105,6 +109,35 @@ fun PermissionsWizardScreen(vm: MainViewModel) {
     val isDefaultAssistant = remember(refreshTick) {
         PhoneAgentVoiceInteractionService.isDefaultAssistant(context)
     }
+    val localModelReady = remember(refreshTick, settings.localModelPath) {
+        settings.localModelPath.isNotBlank() && java.io.File(settings.localModelPath).let { it.exists() && it.length() > 0L }
+    }
+    val healthReport = remember(
+        refreshTick,
+        settings,
+        accessibilityConnected,
+        overlayGranted,
+        micGranted,
+        notifListenerEnabled,
+        batteryIgnored,
+        localModelReady,
+        isUz
+    ) {
+        val storage = com.phoneagent.app.data.StorageHygieneManager.inspectStorage(context)
+        com.phoneagent.app.system.SystemHealthChecker.evaluate(
+            com.phoneagent.app.system.SystemHealthInputs(
+                settings = settings,
+                accessibilityConnected = accessibilityConnected,
+                overlayGranted = overlayGranted,
+                micGranted = micGranted,
+                notificationListenerEnabled = notifListenerEnabled,
+                batteryUnrestricted = batteryIgnored,
+                storageCacheBytes = storage.totalCacheBytes,
+                localModelReady = localModelReady,
+                isUz = isUz
+            )
+        )
+    }
 
     val micLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -129,11 +162,131 @@ fun PermissionsWizardScreen(vm: MainViewModel) {
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            text = if (isUz) "Ruxsatlar va Sozlash" else "Permissions & Setup",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (isUz) "Ruxsatlar va Sozlash" else "Permissions & Setup",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(
+                onClick = { vm.reopenOnboardingWizard() },
+                modifier = Modifier.testTag("reopen_quick_setup_button")
+            ) {
+                Text(if (isUz) "🚀 Usta" else "🚀 Wizard")
+            }
+        }
+
+        // 1-Tap System Health Check Card (v5.2)
+        ElevatedCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("system_health_card")
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = if (isUz) "🩺 Tizim tekshiruvi: ${healthReport.scorePercent}%"
+                            else "🩺 System Health: ${healthReport.scorePercent}%",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = healthReport.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            refreshTick++
+                            showHealthReport = !showHealthReport
+                        },
+                        modifier = Modifier.testTag("run_health_check_button")
+                    ) {
+                        Text(
+                            if (showHealthReport) {
+                                if (isUz) "Yopish" else "Hide"
+                            } else {
+                                if (isUz) "Tekshirish" else "Check"
+                            }
+                        )
+                    }
+                }
+                LinearProgressIndicator(
+                    progress = { healthReport.scorePercent / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                )
+                if (showHealthReport) {
+                    healthReport.items.forEach { item ->
+                        val iconBadge = when (item.status) {
+                            com.phoneagent.app.system.HealthStatus.OK -> "✅"
+                            com.phoneagent.app.system.HealthStatus.WARN -> "⚠️"
+                            com.phoneagent.app.system.HealthStatus.ACTION_NEEDED -> "❌"
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "$iconBadge ${item.title}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = item.detail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (item.fixTarget != com.phoneagent.app.system.HealthFixTarget.NONE && item.fixLabel.isNotBlank()) {
+                                androidx.compose.material3.TextButton(
+                                    onClick = {
+                                        when (item.fixTarget) {
+                                            com.phoneagent.app.system.HealthFixTarget.OPEN_SETTINGS_AI -> onNavigateToSettings()
+                                            com.phoneagent.app.system.HealthFixTarget.OPEN_ACCESSIBILITY -> {
+                                                runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                                            }
+                                            com.phoneagent.app.system.HealthFixTarget.REQUEST_MIC -> {
+                                                micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                            com.phoneagent.app.system.HealthFixTarget.OPEN_OVERLAY -> {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(
+                                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                            Uri.parse("package:${context.packageName}")
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                            com.phoneagent.app.system.HealthFixTarget.OPEN_NOTIF_LISTENER -> {
+                                                runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                                            }
+                                            com.phoneagent.app.system.HealthFixTarget.CLEAN_CACHE -> {
+                                                com.phoneagent.app.data.StorageHygieneManager.clearAllCaches(context)
+                                                refreshTick++
+                                            }
+                                            com.phoneagent.app.system.HealthFixTarget.NONE -> Unit
+                                        }
+                                    }
+                                ) {
+                                    Text(item.fixLabel, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp)) {

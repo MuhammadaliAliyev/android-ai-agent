@@ -50,6 +50,8 @@ class MainViewModel @Inject constructor(
 
     val settings: StateFlow<AgentSettings> = settingsRepo.settings
     val usageStats: StateFlow<ApiUsageStats> = settingsRepo.usageStats
+    val threadUsageStats: StateFlow<Map<Long, ApiUsageStats>> = settingsRepo.threadUsageStats
+    val onboardingCompleted: StateFlow<Boolean> = settingsRepo.onboardingCompleted
     val chatThreads: StateFlow<List<com.phoneagent.app.data.ChatThread>> = settingsRepo.chatThreads
     val activeThreadId: StateFlow<Long> = settingsRepo.activeThreadId
     val userMemories: StateFlow<List<com.phoneagent.app.data.UserMemoryFact>> = settingsRepo.userMemories
@@ -392,6 +394,18 @@ class MainViewModel @Inject constructor(
         settingsRepo.resetUsageStats()
     }
 
+    fun resetThreadUsageStats(threadId: Long) {
+        settingsRepo.resetThreadUsageStats(threadId)
+    }
+
+    fun markOnboardingCompleted() {
+        settingsRepo.markOnboardingCompleted()
+    }
+
+    fun reopenOnboardingWizard() {
+        settingsRepo.reopenOnboardingWizard()
+    }
+
     private val _isCheckingUpdate = MutableStateFlow(false)
     val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate
 
@@ -404,7 +418,7 @@ class MainViewModel @Inject constructor(
     val apkInstallState: StateFlow<com.phoneagent.app.system.ApkInstallState> =
         com.phoneagent.app.system.InAppApkInstaller.state
 
-    fun checkForAppUpdate(currentVersion: String = "5.1.0") {
+    fun checkForAppUpdate(currentVersion: String = "5.2.0") {
         if (_isCheckingUpdate.value) return
         viewModelScope.launch {
             _isCheckingUpdate.value = true

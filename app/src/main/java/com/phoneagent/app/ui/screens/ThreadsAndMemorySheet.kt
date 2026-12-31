@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.phoneagent.app.data.ApiUsageStats
 import com.phoneagent.app.data.ChatThread
 import com.phoneagent.app.data.UserMemoryFact
 
@@ -58,11 +59,13 @@ internal fun ThreadsAndMemorySheetContent(
     threads: List<ChatThread>,
     activeThreadId: Long,
     memories: List<UserMemoryFact>,
+    threadUsageStats: Map<Long, ApiUsageStats> = emptyMap(),
     hasActiveMessages: Boolean = false,
     onSelectThread: (Long) -> Unit,
     onCreateThread: () -> Unit,
     onRenameThread: (Long, String) -> Unit = { _, _ -> },
     onDeleteThread: (Long) -> Unit,
+    onResetThreadUsage: (Long) -> Unit = {},
     onExportActiveChatCopy: () -> Unit = {},
     onExportActiveChatShare: () -> Unit = {},
     onAddMemory: (String, String) -> Unit,
@@ -158,6 +161,7 @@ internal fun ThreadsAndMemorySheetContent(
             threads.forEach { thread ->
                 val isSelected = thread.id == activeThreadId
                 val isRenaming = renamingThreadId == thread.id
+                val stats = threadUsageStats[thread.id] ?: ApiUsageStats()
                 ElevatedCard(
                     colors = CardDefaults.elevatedCardColors(
                         containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer
@@ -212,6 +216,37 @@ internal fun ThreadsAndMemorySheetContent(
                                         text = if (isUz) "Faol suhbat" else "Active chat",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (stats.totalRequests > 0L || stats.ttsCalls > 0L) {
+                                    val tok = ApiUsageStats.formatCompact(stats.totalTokens)
+                                    val inTok = ApiUsageStats.formatCompact(stats.promptTokens)
+                                    val outTok = ApiUsageStats.formatCompact(stats.completionTokens)
+                                    val extras = buildString {
+                                        if (stats.visionCalls > 0L) append(" • 👁 ${stats.visionCalls}")
+                                        if (stats.ttsCalls > 0L) append(" • 🔊 ${stats.ttsCalls}")
+                                    }
+                                    Text(
+                                        text = if (isUz) {
+                                            "📊 ${stats.totalRequests} so'rov • $tok token ($inTok↗/$outTok↘)$extras"
+                                        } else {
+                                            "📊 ${stats.totalRequests} req • $tok tok ($inTok↗/$outTok↘)$extras"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (stats.totalRequests > 0L || stats.ttsCalls > 0L) {
+                                androidx.compose.material3.TextButton(
+                                    onClick = { onResetThreadUsage(thread.id) },
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Text(
+                                        text = if (isUz) "0" else "0",
+                                        style = MaterialTheme.typography.labelSmall
                                     )
                                 }
                             }

@@ -43,6 +43,7 @@ data class UserMemoryFact(
     val createdAt: Long = System.currentTimeMillis()
 )
 
+@Serializable
 data class ApiUsageStats(
     val totalRequests: Long = 0L,
     val promptTokens: Long = 0L,
@@ -52,6 +53,30 @@ data class ApiUsageStats(
     val fallbackSaves: Long = 0L
 ) {
     val totalTokens: Long get() = promptTokens + completionTokens
+
+    fun plusApiCall(
+        prompt: Long,
+        completion: Long,
+        usedVision: Boolean,
+        usedFallback: Boolean
+    ): ApiUsageStats = copy(
+        totalRequests = totalRequests + 1L,
+        promptTokens = promptTokens + prompt.coerceAtLeast(0L),
+        completionTokens = completionTokens + completion.coerceAtLeast(0L),
+        visionCalls = visionCalls + if (usedVision) 1L else 0L,
+        fallbackSaves = fallbackSaves + if (usedFallback) 1L else 0L
+    )
+
+    companion object {
+        fun formatCompact(value: Long): String {
+            val safe = value.coerceAtLeast(0L)
+            return when {
+                safe >= 1_000_000L -> String.format(java.util.Locale.US, "%.2fM", safe / 1_000_000.0)
+                safe >= 1_000L -> String.format(java.util.Locale.US, "%.1fK", safe / 1_000.0)
+                else -> safe.toString()
+            }
+        }
+    }
 }
 
 data class AgentSettings(
@@ -144,6 +169,9 @@ class SettingsRepository(
     private val _usageStats = MutableStateFlow(loadUsageStats())
     val usageStats: StateFlow<ApiUsageStats> = _usageStats
 
+    private val _threadUsageStats = MutableStateFlow(loadThreadUsageStats())
+    val threadUsageStats: StateFlow<Map<Long, ApiUsageStats>> = _threadUsageStats
+
     private val _chatThreads = MutableStateFlow(loadChatThreads())
     val chatThreads: StateFlow<List<ChatThread>> = _chatThreads
 
@@ -152,6 +180,28 @@ class SettingsRepository(
 
     private val _userMemories = MutableStateFlow(loadUserMemories())
     val userMemories: StateFlow<List<UserMemoryFact>> = _userMemories
+
+    private val _onboardingCompleted = MutableStateFlow(loadOnboardingCompleted())
+    val onboardingCompleted: StateFlow<Boolean> = _onboardingCompleted
+
+    private fun loadOnboardingCompleted(): Boolean {
+        if (prefs.contains("onboarding_completed")) {
+            return prefs.getBoolean("onboarding_completed", false)
+        }
+        // Automatically treat existing configured installs as onboarded so upgrades aren't interrupted
+        val s = _settings.value
+        return s.apiKey.isNotBlank() || s.localModelPath.isNotBlank()
+    }
+
+    fun markOnboardingCompleted() {
+        prefs.edit().putBoolean("onboarding_completed", true).apply()
+        _onboardingCompleted.value = true
+    }
+
+    fun reopenOnboardingWizard() {
+        prefs.edit().putBoolean("onboarding_completed", false).apply()
+        _onboardingCompleted.value = false
+    }
 
     private fun loadChatThreads(): List<ChatThread> {
         val raw = prefs.getString("chat_threads", null)
@@ -244,6 +294,9 @@ class SettingsRepository(
             _activeThreadId.value
         }
         saveChatThreads(remaining, activeId = nextActive)
+        if (_threadUsageStats.value.containsKey(threadId)) {
+            saveThreadUsageStats(_threadUsageStats.value - threadId)
+        }
     }
 
     private fun loadUserMemories(): List<UserMemoryFact> {
@@ -292,30 +345,68 @@ class SettingsRepository(
         fallbackSaves = prefs.getLong("usage_fallback_saves", 0L)
     )
 
+    private fun loadThreadUsageStats(): Map<Long, ApiUsageStats> {
+        val raw = prefs.getString("thread_usage_stats", null)
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val decoded = json.decodeFromString<Map<String, ApiUsageStats>>(raw)
+            decoded.mapNotNull { (k, v) -> k.toLongOrNull()?.let { it to v } }.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun saveThreadUsageStats(map: Map<Long, ApiUsageStats>) {
+        val serializable = map.entries.associate { (k, v) -> k.toString() to v }
+        prefs.edit().putString("thread_usage_stats", json.encodeToString(serializable)).apply()
+        _threadUsageStats.value = map
+    }
+
+    fun usageForThread(threadId: Long): ApiUsageStats =
+        _threadUsageStats.value[threadId] ?: ApiUsageStats()
+
     fun recordApiUsage(
         promptTokens: Long = 0L,
         completionTokens: Long = 0L,
         usedVision: Boolean = false,
-        usedFallback: Boolean = false
+        usedFallback: Boolean = false,
+        threadId: Long = _activeThreadId.value
     ) {
-        val prev = _usageStats.value
-        val next = prev.copy(
-            totalRequests = prev.totalRequests + 1L,
-            promptTokens = prev.promptTokens + promptTokens.coerceAtLeast(0L),
-            completionTokens = prev.completionTokens + completionTokens.coerceAtLeast(0L),
-            visionCalls = prev.visionCalls + if (usedVision) 1L else 0L,
-            fallbackSaves = prev.fallbackSaves + if (usedFallback) 1L else 0L
+        val nextGlobal = _usageStats.value.plusApiCall(
+            prompt = promptTokens,
+            completion = completionTokens,
+            usedVision = usedVision,
+            usedFallback = usedFallback
         )
-        saveUsageStats(next)
+        saveUsageStats(nextGlobal)
+
+        val prevThread = _threadUsageStats.value[threadId] ?: ApiUsageStats()
+        val nextThread = prevThread.plusApiCall(
+            prompt = promptTokens,
+            completion = completionTokens,
+            usedVision = usedVision,
+            usedFallback = usedFallback
+        )
+        saveThreadUsageStats(_threadUsageStats.value + (threadId to nextThread))
     }
 
-    fun recordTtsCall() {
-        val prev = _usageStats.value
-        saveUsageStats(prev.copy(ttsCalls = prev.ttsCalls + 1L))
+    fun recordTtsCall(threadId: Long = _activeThreadId.value) {
+        val prevGlobal = _usageStats.value
+        saveUsageStats(prevGlobal.copy(ttsCalls = prevGlobal.ttsCalls + 1L))
+
+        val prevThread = _threadUsageStats.value[threadId] ?: ApiUsageStats()
+        saveThreadUsageStats(
+            _threadUsageStats.value + (threadId to prevThread.copy(ttsCalls = prevThread.ttsCalls + 1L))
+        )
+    }
+
+    fun resetThreadUsageStats(threadId: Long) {
+        if (_threadUsageStats.value.containsKey(threadId)) {
+            saveThreadUsageStats(_threadUsageStats.value - threadId)
+        }
     }
 
     fun resetUsageStats() {
         saveUsageStats(ApiUsageStats())
+        saveThreadUsageStats(emptyMap())
     }
 
     private fun saveUsageStats(stats: ApiUsageStats) {
