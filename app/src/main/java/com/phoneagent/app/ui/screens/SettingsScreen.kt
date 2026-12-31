@@ -1204,6 +1204,17 @@ fun SettingsScreen(vm: MainViewModel) {
                     switchTag = "protect_banking_switch"
                 )
 
+                SettingSwitchRow(
+                    title = if (isUz) "📋 Aqlli bufer taklifi" else "📋 Smart Clipboard Suggestions",
+                    subtitle = if (isUz) "Ilovaga qaytganingizda nusxalangan matn uchun 1 bosishli Tarjima/Xulosa taklif qiladi (parol va kartalar e'tiborga olinmaydi)"
+                    else "Offer 1-tap Translate/Summarize for copied text on app resume (passwords & cards ignored)",
+                    checked = settings.smartClipboardEnabled,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(smartClipboardEnabled = checked) }
+                    },
+                    switchTag = "smart_clipboard_switch"
+                )
+
                 if (settings.protectBankingApps) {
                     Row(
                         modifier = Modifier
@@ -1539,7 +1550,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { vm.checkForAppUpdate("5.7.0") },
+                        onClick = { vm.checkForAppUpdate("5.8.0") },
                         enabled = !isCheckingUpdate,
                         modifier = Modifier
                             .weight(1f)
@@ -1692,7 +1703,7 @@ fun SettingsScreen(vm: MainViewModel) {
         }
 
         Text(
-            text = "PhoneAgent AI v5.7.0",
+            text = "PhoneAgent AI v5.8.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)

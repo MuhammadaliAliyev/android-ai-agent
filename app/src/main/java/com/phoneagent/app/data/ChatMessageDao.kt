@@ -27,4 +27,7 @@ interface ChatMessageDao {
 
     @Query("UPDATE chat_messages SET isBookmarked = :bookmarked WHERE id = :messageId")
     suspend fun setBookmarked(messageId: Long, bookmarked: Boolean)
+
+    @Query("UPDATE chat_messages SET text = :newText WHERE id = :messageId")
+    suspend fun updateText(messageId: Long, newText: String)
 }

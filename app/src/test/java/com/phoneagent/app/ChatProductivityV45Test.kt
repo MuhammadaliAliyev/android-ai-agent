@@ -69,6 +69,7 @@ class ChatProductivityV45Test {
             state.value = items.toList()
         }
         override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
+        override suspend fun updateText(messageId: Long, newText: String) {}
     }
 
     @Test

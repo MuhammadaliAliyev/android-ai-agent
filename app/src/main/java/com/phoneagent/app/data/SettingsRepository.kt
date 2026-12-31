@@ -54,6 +54,15 @@ data class PendingOfflinePrompt(
 )
 
 @Serializable
+data class SmartTaskItem(
+    val id: Long,
+    val title: String,
+    val isDone: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val sourceThreadId: Long = 1L
+)
+
+@Serializable
 data class ApiUsageStats(
     val totalRequests: Long = 0L,
     val promptTokens: Long = 0L,
@@ -132,6 +141,7 @@ data class AgentSettings(
     val assistantTone: AssistantTone = AssistantTone.BALANCED,
     val chatFontScale: ChatFontScale = ChatFontScale.NORMAL,
     val tokenBudgetLimit: Long = 0L,
+    val smartClipboardEnabled: Boolean = true,
     val shakeToAskEnabled: Boolean = false,
     val floatingBubbleEnabled: Boolean = true,
     val bubbleOnlyDuringTasks: Boolean = true,
@@ -190,6 +200,9 @@ class SettingsRepository(
 
     private val _offlinePromptQueue = MutableStateFlow(loadOfflinePromptQueue())
     val offlinePromptQueue: StateFlow<List<PendingOfflinePrompt>> = _offlinePromptQueue
+
+    private val _smartTasks = MutableStateFlow(loadSmartTasks())
+    val smartTasks: StateFlow<List<SmartTaskItem>> = _smartTasks
 
     private val _chatThreads = MutableStateFlow(loadChatThreads())
     val chatThreads: StateFlow<List<ChatThread>> = _chatThreads
@@ -385,6 +398,88 @@ class SettingsRepository(
 
     fun clearOfflinePromptQueue() {
         persistOfflinePromptQueue(emptyList())
+    }
+
+    private fun sortSmartTasks(list: List<SmartTaskItem>): List<SmartTaskItem> =
+        list.sortedWith(compareBy<SmartTaskItem> { it.isDone }.thenByDescending { it.createdAt })
+
+    private fun loadSmartTasks(): List<SmartTaskItem> {
+        val raw = prefs.getString("smart_tasks", null)
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            sortSmartTasks(
+                json.decodeFromString<List<SmartTaskItem>>(raw)
+                    .filter { it.title.isNotBlank() }
+                    .take(100)
+            )
+        }.getOrDefault(emptyList())
+    }
+
+    private fun persistSmartTasks(list: List<SmartTaskItem>) {
+        val bounded = sortSmartTasks(list.filter { it.title.isNotBlank() }).take(100)
+        prefs.edit().putString("smart_tasks", json.encodeToString(bounded)).apply()
+        _smartTasks.value = bounded
+    }
+
+    fun addSmartTask(title: String, sourceThreadId: Long = _activeThreadId.value): SmartTaskItem? {
+        val clean = title.trim().take(240)
+        if (clean.isEmpty()) return null
+        val existing = _smartTasks.value.firstOrNull { !it.isDone && it.title.equals(clean, ignoreCase = true) }
+        if (existing != null) return existing
+        val nextId = (_smartTasks.value.maxOfOrNull { it.id } ?: 0L) + 1L
+        val item = SmartTaskItem(
+            id = nextId,
+            title = clean,
+            isDone = false,
+            createdAt = System.currentTimeMillis(),
+            sourceThreadId = sourceThreadId
+        )
+        persistSmartTasks(listOf(item) + _smartTasks.value)
+        return item
+    }
+
+    fun addSmartTasksBulk(titles: List<String>, sourceThreadId: Long = _activeThreadId.value): Int {
+        var added = 0
+        val current = _smartTasks.value.toMutableList()
+        var nextId = (current.maxOfOrNull { it.id } ?: 0L) + 1L
+        val now = System.currentTimeMillis()
+        for (raw in titles) {
+            val clean = raw.trim().take(240)
+            if (clean.isEmpty()) continue
+            val dup = current.any { !it.isDone && it.title.equals(clean, ignoreCase = true) }
+            if (!dup) {
+                current.add(
+                    0,
+                    SmartTaskItem(
+                        id = nextId++,
+                        title = clean,
+                        isDone = false,
+                        createdAt = now + added,
+                        sourceThreadId = sourceThreadId
+                    )
+                )
+                added++
+            }
+        }
+        if (added > 0) {
+            persistSmartTasks(current)
+        }
+        return added
+    }
+
+    fun toggleSmartTask(id: Long) {
+        val updated = _smartTasks.value.map { item ->
+            if (item.id == id) item.copy(isDone = !item.isDone) else item
+        }
+        persistSmartTasks(updated)
+    }
+
+    fun deleteSmartTask(id: Long) {
+        persistSmartTasks(_smartTasks.value.filterNot { it.id == id })
+    }
+
+    fun clearCompletedSmartTasks() {
+        persistSmartTasks(_smartTasks.value.filterNot { it.isDone })
     }
 
     private fun loadThreadDrafts(): Map<Long, String> {
@@ -643,6 +738,7 @@ class SettingsRepository(
                 )
             }.getOrDefault(ChatFontScale.NORMAL),
             tokenBudgetLimit = prefs.getLong("token_budget_limit", 0L),
+            smartClipboardEnabled = prefs.getBoolean("smart_clipboard_enabled", true),
             shakeToAskEnabled = prefs.getBoolean("shake_to_ask", false),
             floatingBubbleEnabled = prefs.getBoolean("floating_bubble", true),
             bubbleOnlyDuringTasks = prefs.getBoolean("bubble_only_during_tasks", true),
@@ -695,6 +791,7 @@ class SettingsRepository(
             .putString("assistant_tone", updated.assistantTone.name)
             .putString("chat_font_scale", updated.chatFontScale.name)
             .putLong("token_budget_limit", updated.tokenBudgetLimit)
+            .putBoolean("smart_clipboard_enabled", updated.smartClipboardEnabled)
             .putBoolean("shake_to_ask", updated.shakeToAskEnabled)
             .putBoolean("floating_bubble", updated.floatingBubbleEnabled)
             .putBoolean("bubble_only_during_tasks", updated.bubbleOnlyDuringTasks)

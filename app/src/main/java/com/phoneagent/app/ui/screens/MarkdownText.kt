@@ -2,6 +2,7 @@ package com.phoneagent.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -53,6 +57,7 @@ sealed class MarkdownBlock {
     data class Paragraph(val text: String) : MarkdownBlock()
     data class Heading(val level: Int, val text: String) : MarkdownBlock()
     data class BulletItem(val text: String) : MarkdownBlock()
+    data class ChecklistItem(val lineIndex: Int, val isChecked: Boolean, val text: String) : MarkdownBlock()
     data class CodeBlock(val language: String, val code: String) : MarkdownBlock()
     data class Table(val headers: List<String>, val rows: List<List<String>>) : MarkdownBlock()
 }
@@ -146,6 +151,7 @@ object MarkdownParser {
                 continue
             }
 
+            val checklistMatch = Regex("""^(?:[-*•]|\d+\.)\s*\[([ xX])]\s+(.+)$""").matchEntire(trimmed)
             when {
                 trimmed.isEmpty() -> flushParagraph()
                 trimmed.startsWith("### ") -> {
@@ -159,6 +165,12 @@ object MarkdownParser {
                 trimmed.startsWith("# ") -> {
                     flushParagraph()
                     blocks.add(MarkdownBlock.Heading(1, trimmed.removePrefix("# ").trim()))
+                }
+                checklistMatch != null -> {
+                    flushParagraph()
+                    val isChecked = checklistMatch.groupValues[1].equals("x", ignoreCase = true)
+                    val itemText = checklistMatch.groupValues[2].trim()
+                    blocks.add(MarkdownBlock.ChecklistItem(lineIndex = i, isChecked = isChecked, text = itemText))
                 }
                 trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
                     flushParagraph()
@@ -265,7 +277,8 @@ internal fun MarkdownChatText(
     text: String,
     textColor: Color,
     modifier: Modifier = Modifier,
-    fontScale: Float = 1.0f
+    fontScale: Float = 1.0f,
+    onToggleChecklistLine: ((Int) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val blocks = remember(text) { MarkdownParser.parseBlocks(text) }
@@ -307,6 +320,39 @@ internal fun MarkdownChatText(
                             text = MarkdownParser.parseInline(block.text, inlineCodeBg, linkColor),
                             color = textColor,
                             style = bodyStyle
+                        )
+                    }
+                }
+
+                is MarkdownBlock.ChecklistItem -> {
+                    val rowMod = if (onToggleChecklistLine != null) {
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleChecklistLine(block.lineIndex) }
+                            .padding(vertical = 2.dp)
+                            .testTag("md_checklist_${block.lineIndex}")
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .testTag("md_checklist_${block.lineIndex}")
+                    }
+                    Row(
+                        modifier = rowMod,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (block.isChecked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                            contentDescription = if (block.isChecked) "Checked" else "Unchecked",
+                            tint = if (block.isChecked) MaterialTheme.colorScheme.primary else textColor.copy(alpha = 0.78f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = MarkdownParser.parseInline(block.text, inlineCodeBg, linkColor),
+                            color = if (block.isChecked) textColor.copy(alpha = 0.55f) else textColor,
+                            style = if (block.isChecked) bodyStyle.copy(textDecoration = TextDecoration.LineThrough) else bodyStyle,
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }

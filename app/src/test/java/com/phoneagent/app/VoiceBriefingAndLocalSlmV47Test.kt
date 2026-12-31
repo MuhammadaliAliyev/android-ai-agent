@@ -200,6 +200,7 @@ class VoiceBriefingAndLocalSlmV47Test {
                 flow.value = stored.toList()
             }
             override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
+        override suspend fun updateText(messageId: Long, newText: String) {}
         }
 
         val fakeProvider = mockk<LlmProvider>()

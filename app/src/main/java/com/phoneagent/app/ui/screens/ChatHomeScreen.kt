@@ -182,6 +182,7 @@ fun ChatHomeScreen(
     val recentNotifications by vm.recentNotifications.collectAsState()
     val pendingMemorySuggestion by vm.pendingMemorySuggestion.collectAsState()
     val offlinePromptQueue by vm.offlinePromptQueue.collectAsState()
+    val smartTasks by vm.smartTasks.collectAsState()
 
     val isListening by vm.voiceManager.isListening.collectAsState()
     val isTranscribing by vm.voiceManager.isTranscribing.collectAsState()
@@ -207,6 +208,7 @@ fun ChatHomeScreen(
     var showThreadsMemorySheet by remember { mutableStateOf(false) }
     var showChatSearchSheet by remember { mutableStateOf(false) }
     var showBookmarksSheet by remember { mutableStateOf(false) }
+    var showSmartTasksSheet by remember { mutableStateOf(false) }
     var showChatStatsDialog by remember { mutableStateOf(false) }
     var showExportChatDialog by remember { mutableStateOf(false) }
     var showNotifAccessDialog by remember { mutableStateOf(false) }
@@ -215,6 +217,9 @@ fun ChatHomeScreen(
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var editingUserMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editingUserText by remember { mutableStateOf("") }
+    var quotedMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var clipboardSuggestion by remember { mutableStateOf<com.phoneagent.app.data.ClipboardSuggestion?>(null) }
+    var lastDismissedClipboard by remember { mutableStateOf<String?>(null) }
     var copiedMsgId by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(activeThreadId) {
@@ -270,12 +275,24 @@ fun ChatHomeScreen(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, settings.smartClipboardEnabled) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 overlayGranted = Settings.canDrawOverlays(context)
                 if (vm.voiceManager.hasMicPermission()) {
                     micPermissionDeniedBanner = false
+                }
+                if (settings.smartClipboardEnabled) {
+                    val clipText = runCatching {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+                    }.getOrNull()
+                    clipboardSuggestion = com.phoneagent.app.data.SmartTasksHelper.detectClipboardSuggestion(
+                        rawText = clipText,
+                        lastDismissed = lastDismissedClipboard
+                    )
+                } else {
+                    clipboardSuggestion = null
                 }
             }
         }
@@ -445,6 +462,9 @@ fun ChatHomeScreen(
                     micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
             }
+            com.phoneagent.app.data.SlashCommandId.TASKS -> {
+                showSmartTasksSheet = true
+            }
             com.phoneagent.app.data.SlashCommandId.DAILY_BRIEF -> {
                 if (!isRunning) vm.startDailyBriefing()
             }
@@ -472,6 +492,7 @@ fun ChatHomeScreen(
 
     val dispatchInput: (String) -> Unit = { raw ->
         val clean = raw.trim()
+        val activeQuote = quotedMessage
         if (pendingAttachment == null && clean.startsWith("/")) {
             when (val res = com.phoneagent.app.data.SlashCommandCatalog.resolve(clean, isUz)) {
                 is com.phoneagent.app.data.SlashResolution.Action -> {
@@ -479,10 +500,19 @@ fun ChatHomeScreen(
                     executeSlashAction(res.id)
                 }
                 is com.phoneagent.app.data.SlashResolution.Prompt -> {
+                    quotedMessage = null
                     dispatchGoal(res.promptText)
                 }
                 null -> dispatchGoal(clean)
             }
+        } else if (activeQuote != null && clean.isNotEmpty()) {
+            quotedMessage = null
+            val combined = com.phoneagent.app.data.SmartTasksHelper.buildQuotedPrompt(
+                quotedText = activeQuote.text,
+                userQuestion = clean,
+                isUz = isUz
+            )
+            dispatchGoal(combined)
         } else {
             dispatchGoal(clean)
         }
@@ -840,6 +870,30 @@ fun ChatHomeScreen(
         }
     }
 
+    // Interactive Personal Tasks Checklist Sheet (v5.8)
+    if (showSmartTasksSheet) {
+        ModalBottomSheet(onDismissRequest = { showSmartTasksSheet = false }) {
+            SmartTasksSheetContent(
+                isUz = isUz,
+                tasks = smartTasks,
+                onAddTask = { title ->
+                    HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                    vm.addSmartTask(title)
+                },
+                onToggleTask = { id ->
+                    HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                    vm.toggleSmartTask(id)
+                },
+                onDeleteTask = { id ->
+                    vm.deleteSmartTask(id)
+                },
+                onClearCompleted = {
+                    vm.clearCompletedSmartTasks()
+                }
+            )
+        }
+    }
+
     // Active Chat vs Overall Token & Usage Breakdown Dialog (v5.2 + v5.5 USD cost & budget)
     if (showChatStatsDialog) {
         val currentStats = threadUsageStats[activeThreadId] ?: com.phoneagent.app.data.ApiUsageStats()
@@ -1034,7 +1088,7 @@ fun ChatHomeScreen(
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
                     !activeThreadTitle.isNullOrBlank() && chatThreads.size > 1 -> "💬 $activeThreadTitle"
-                    else -> if (isUz) "v5.7 • /Buyruqlar & Ovoz Pleyer" else "v5.7 • /Commands & Voice Player"
+                    else -> if (isUz) "v5.8 • Vazifalar, Iqtibos & Bufer" else "v5.8 • Tasks, Quote & Clipboard"
                 }
                 Text(
                     text = subtitle,
@@ -1135,7 +1189,7 @@ fun ChatHomeScreen(
 
         Spacer(Modifier.height(4.dp))
 
-        // Compact Smart Quick-Control Strip (v5.7): 1-tap AI mode cycler + Vision + Tuning + High-frequency tools
+        // Compact Smart Quick-Control Strip (v5.7+): 1-tap AI mode cycler + Vision + Tuning + High-frequency tools
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1220,6 +1274,20 @@ fun ChatHomeScreen(
                 modifier = Modifier
                     .height(30.dp)
                     .testTag("voice_note_chip")
+            )
+
+            // 1-tap My Tasks checklist chip ("✅ Vazifa") (v5.8)
+            val openTaskCount = smartTasks.count { !it.isDone }
+            AssistChip(
+                onClick = { showSmartTasksSheet = true },
+                label = {
+                    val taskLbl = if (openTaskCount > 0) "✅ $openTaskCount"
+                    else if (isUz) "✅ Vazifa" else "✅ Tasks"
+                    Text(text = taskLbl, style = MaterialTheme.typography.labelSmall)
+                },
+                modifier = Modifier
+                    .height(30.dp)
+                    .testTag("smart_tasks_chip")
             )
 
             // 1-tap 30-second Daily Briefing chip ("☀️ Kunlik") (v4.7)
@@ -1422,6 +1490,7 @@ fun ChatHomeScreen(
                             hasLocalModel = settings.localModelPath.isNotBlank(),
                             fontScale = settings.chatFontScale.multiplier,
                             onCopy = {
+                                lastDismissedClipboard = msg.text
                                 copyToDeviceClipboard(context, msg.text)
                                 copiedMsgId = msg.id
                             },
@@ -1445,6 +1514,27 @@ fun ChatHomeScreen(
                             onToggleBookmark = {
                                 HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
                                 vm.toggleMessageBookmark(msg.id, msg.isBookmarked)
+                            },
+                            onQuote = {
+                                HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                                quotedMessage = msg
+                            },
+                            onToggleChecklistLine = { lineIdx ->
+                                HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                                vm.toggleMessageChecklistLine(msg.id, msg.text, lineIdx)
+                            },
+                            onSaveTasksToMyList = { titles ->
+                                HapticFeedbackHelper.performConfirm(view, settings.hapticFeedbackEnabled)
+                                val addedCount = vm.addSmartTasksBulk(titles)
+                                Toast.makeText(
+                                    context,
+                                    if (addedCount > 0) {
+                                        if (isUz) "✅ $addedCount ta vazifa saqlandi" else "✅ Saved $addedCount task(s)"
+                                    } else {
+                                        if (isUz) "Vazifalar allaqachon ro'yxatda bor" else "Tasks already in your list"
+                                    },
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             },
                             onRecoveryAction = { action ->
                                 when (action) {
@@ -2024,6 +2114,151 @@ fun ChatHomeScreen(
                 },
                 modifier = Modifier.padding(bottom = 6.dp)
             )
+        }
+
+        // Quote & Ask Reply Banner (v5.8)
+        quotedMessage?.let { quoted ->
+            if (!isRunning) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                        .testTag("quote_reply_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = if (isUz) "↩️ Iqtibos bo'yicha savol" else "↩️ Replying to quote",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = com.phoneagent.app.data.SmartTasksHelper.quotePreview(quoted.text),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = { quotedMessage = null },
+                            modifier = Modifier
+                                .size(26.dp)
+                                .testTag("clear_quote_button")
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = if (isUz) "Iqtibosni yopish" else "Clear quote",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Opt-in Foreground Smart Clipboard Assistant Pill (v5.8)
+        val activeClipboard = clipboardSuggestion
+        if (settings.smartClipboardEnabled &&
+            activeClipboard != null &&
+            !isRunning &&
+            input.isBlank() &&
+            quotedMessage == null &&
+            pendingAttachment == null
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .testTag("clipboard_suggestion_banner")
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (isUz) "📋 Bufer: ${activeClipboard.preview}" else "📋 Copied: ${activeClipboard.preview}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                lastDismissedClipboard = activeClipboard.rawText
+                                clipboardSuggestion = null
+                            },
+                            modifier = Modifier
+                                .size(22.dp)
+                                .testTag("dismiss_clipboard_button")
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = if (isUz) "Yopish" else "Dismiss",
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        val runClipboardAction: (com.phoneagent.app.data.ClipboardAction) -> Unit = { action ->
+                            lastDismissedClipboard = activeClipboard.rawText
+                            clipboardSuggestion = null
+                            val prompt = com.phoneagent.app.data.SmartTasksHelper.buildClipboardPrompt(
+                                suggestion = activeClipboard,
+                                action = action,
+                                isUz = isUz
+                            )
+                            dispatchGoal(prompt)
+                        }
+                        AssistChip(
+                            onClick = { runClipboardAction(com.phoneagent.app.data.ClipboardAction.TRANSLATE) },
+                            label = {
+                                Text(
+                                    if (isUz) "🌐 Tarjima" else "🌐 Translate",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier
+                                .height(28.dp)
+                                .testTag("clipboard_translate_chip")
+                        )
+                        AssistChip(
+                            onClick = { runClipboardAction(com.phoneagent.app.data.ClipboardAction.SUMMARIZE) },
+                            label = {
+                                Text(
+                                    if (isUz) "📝 Xulosa" else "📝 Summarize",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier
+                                .height(28.dp)
+                                .testTag("clipboard_summarize_chip")
+                        )
+                        AssistChip(
+                            onClick = { runClipboardAction(com.phoneagent.app.data.ClipboardAction.EXPLAIN) },
+                            label = {
+                                Text(
+                                    if (isUz) "💡 Tushuntir" else "💡 Explain",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier
+                                .height(28.dp)
+                                .testTag("clipboard_explain_chip")
+                        )
+                    }
+                }
+            }
         }
 
         // Pending Attachment / Loading / Error Strip (v4.3)

@@ -22,11 +22,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RemoveRedEye
@@ -575,6 +579,9 @@ internal fun ChatMessageBubble(
     onShare: () -> Unit = {},
     onRegenerate: () -> Unit = {},
     onToggleBookmark: () -> Unit = {},
+    onQuote: () -> Unit = {},
+    onToggleChecklistLine: ((Int) -> Unit)? = null,
+    onSaveTasksToMyList: (List<String>) -> Unit = {},
     onRecoveryAction: (com.phoneagent.app.data.ErrorRecoveryAction) -> Unit = {}
 ) {
     val align = if (msg.isUser) Alignment.End else Alignment.Start
@@ -621,8 +628,28 @@ internal fun ChatMessageBubble(
                     MarkdownChatText(
                         text = msg.text,
                         textColor = textColor,
-                        fontScale = fontScale
+                        fontScale = fontScale,
+                        onToggleChecklistLine = if (msg.id > 0L) onToggleChecklistLine else null
                     )
+                    if (!msg.isError && msg.id > 0L) {
+                        val pendingTasks = remember(msg.text) {
+                            com.phoneagent.app.data.SmartTasksHelper.extractPendingChecklistTitles(msg.text)
+                        }
+                        if (pendingTasks.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            AssistChip(
+                                onClick = { onSaveTasksToMyList(pendingTasks) },
+                                label = {
+                                    Text(
+                                        text = if (isUz) "✅ Vazifalarimga qo'shish (${pendingTasks.size})"
+                                        else "✅ Save ${pendingTasks.size} to My Tasks",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                modifier = Modifier.testTag("save_bubble_tasks_${msg.id}")
+                            )
+                        }
+                    }
                     if (msg.isError && msg.id > 0L) {
                         val diagnosis = remember(msg.text, isUz, hasBackupApi, hasLocalModel) {
                             com.phoneagent.app.data.ErrorRecoveryHelper.diagnose(
@@ -704,6 +731,19 @@ internal fun ChatMessageBubble(
                     Spacer(Modifier.weight(1f))
 
                     if (msg.id > 0L) {
+                        IconButton(
+                            onClick = onQuote,
+                            modifier = Modifier
+                                .size(26.dp)
+                                .testTag("msg_quote_${msg.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Reply,
+                                contentDescription = if (isUz) "Iqtibos olish" else "Quote & ask",
+                                tint = textColor.copy(alpha = 0.85f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                         IconButton(
                             onClick = onToggleBookmark,
                             modifier = Modifier
@@ -1182,6 +1222,160 @@ internal fun BookmarkedMessagesSheetContent(
                                         modifier = Modifier.size(17.dp)
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+internal fun SmartTasksSheetContent(
+    isUz: Boolean,
+    tasks: List<com.phoneagent.app.data.SmartTaskItem>,
+    onAddTask: (String) -> Unit,
+    onToggleTask: (Long) -> Unit,
+    onDeleteTask: (Long) -> Unit,
+    onClearCompleted: () -> Unit
+) {
+    var newTaskInput by rememberSaveable { mutableStateOf("") }
+    val pendingCount = tasks.count { !it.isDone }
+    val doneCount = tasks.count { it.isDone }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("smart_tasks_sheet"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = if (isUz) "✅ Vazifalarim ($pendingCount ta ochiq)" else "✅ My Tasks ($pendingCount open)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (isUz) "☀️ Kunlik xulosada avtomatik eslatiladi"
+                    else "Automatically included in your ☀️ Daily Brief",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (doneCount > 0) {
+                TextButton(
+                    onClick = onClearCompleted,
+                    modifier = Modifier.testTag("clear_completed_tasks_button")
+                ) {
+                    Text(if (isUz) "Bajarilganlarni o'chirish" else "Clear Done")
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = newTaskInput,
+                onValueChange = { newTaskInput = it },
+                placeholder = {
+                    Text(if (isUz) "Yangi vazifa yozing..." else "Add a new task...")
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("new_task_input")
+            )
+            FilledTonalButton(
+                onClick = {
+                    val clean = newTaskInput.trim()
+                    if (clean.isNotEmpty()) {
+                        onAddTask(clean)
+                        newTaskInput = ""
+                    }
+                },
+                enabled = newTaskInput.isNotBlank(),
+                modifier = Modifier.testTag("add_task_button")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+        }
+
+        if (tasks.isEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (isUz) {
+                        "Hozircha vazifalar yo'q. Yuqorida yangi vazifa qo'shing yoki 🎙 Eslatma / SI javobidagi vazifalarni 1 bosishda saqlang."
+                    } else {
+                        "No tasks yet. Add one above or save checkboxes directly from 🎙 Voice Notes & AI replies."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                tasks.forEach { task ->
+                    Surface(
+                        color = if (task.isDone) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleTask(task.id) }
+                            .testTag("smart_task_row_${task.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (task.isDone) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                contentDescription = if (task.isDone) "Done" else "Pending",
+                                tint = if (task.isDone) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = task.title,
+                                style = if (task.isDone) {
+                                    MaterialTheme.typography.bodyMedium.copy(
+                                        textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough
+                                    )
+                                } else {
+                                    MaterialTheme.typography.bodyMedium
+                                },
+                                color = if (task.isDone) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { onDeleteTask(task.id) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = if (isUz) "O'chirish" else "Delete",
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }

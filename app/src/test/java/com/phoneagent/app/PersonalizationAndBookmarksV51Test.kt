@@ -171,6 +171,7 @@ class PersonalizationAndBookmarksV51Test {
                     flow.value = stored.toList()
                 }
             }
+            override suspend fun updateText(messageId: Long, newText: String) {}
         }
 
         var capturedSystemPrompt = ""

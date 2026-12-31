@@ -126,6 +126,7 @@ class MultimodalAndMarkdownV43Test {
                 override suspend fun deleteByThread(threadId: Long) {}
                 override suspend fun deleteFromMessage(threadId: Long, fromMessageId: Long) {}
                 override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
+        override suspend fun updateText(messageId: Long, newText: String) {}
             },
             savedWorkflowDao = mockk<SavedWorkflowDao>(relaxed = true),
             systemActions = mockk<SystemActionHandler>(relaxed = true),

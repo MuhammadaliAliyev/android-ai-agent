@@ -4,6 +4,7 @@ import kotlin.math.abs
 
 enum class SlashCommandId {
     VOICE_NOTE,
+    TASKS,
     DAILY_BRIEF,
     NOTIF_DIGEST,
     SCREEN_QA,
@@ -37,7 +38,7 @@ sealed class SlashResolution {
 }
 
 /**
- * Pure v5.7 catalog for `/` slash-command autocomplete & instant execution,
+ * Pure v5.7+ catalog for `/` slash-command autocomplete & instant execution,
  * plus TTS mini-player speed stepping helpers.
  */
 object SlashCommandCatalog {
@@ -53,6 +54,18 @@ object SlashCommandCatalog {
             titleEn = "Voice Note",
             hintUz = "Gapirib → xulosa va vazifalar tuzish",
             hintEn = "Dictate → summary + action items",
+            expectsArgument = false
+        ),
+        SlashCommandSpec(
+            id = SlashCommandId.TASKS,
+            primaryUz = "/vazifa",
+            primaryEn = "/tasks",
+            aliases = listOf("/todo", "/vazifalar"),
+            icon = "✅",
+            titleUz = "Vazifalarim",
+            titleEn = "My Tasks",
+            hintUz = "Shaxsiy vazifalar ro'yxatini ochish",
+            hintEn = "Open your personal task checklist",
             expectsArgument = false
         ),
         SlashCommandSpec(

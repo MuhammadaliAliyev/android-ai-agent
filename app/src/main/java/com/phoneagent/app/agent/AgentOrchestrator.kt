@@ -723,11 +723,22 @@ Return ONLY valid JSON: {"thought":"notification digest","action":"chat","params
                 com.phoneagent.app.system.LiveWebTools.fetchExchangeRate("USD", "UZS").getOrNull()
             }
             val notifications = NotificationStore.query(limit = 8)
-            val prompt = com.phoneagent.app.data.SmartAssistantHelpers.buildDailyBriefingPrompt(
+            val openTasks = settingsRepo.smartTasks.value.filterNot { it.isDone }.take(8)
+            val basePrompt = com.phoneagent.app.data.SmartAssistantHelpers.buildDailyBriefingPrompt(
                 exchangeRateLine = rateLine,
                 notifications = notifications,
                 isUz = isUz
             )
+            val prompt = if (openTasks.isEmpty()) {
+                basePrompt
+            } else {
+                val taskBlock = openTasks.joinToString("\n") { "- ${it.title}" }
+                if (isUz) {
+                    "$basePrompt\n\nBajarilmagan shaxsiy vazifalar (${openTasks.size} ta) — bularni ham qisqacha eslatib o't:\n$taskBlock"
+                } else {
+                    "$basePrompt\n\nPending personal tasks (${openTasks.size}) — briefly remind me of these too:\n$taskBlock"
+                }
+            }
 
             val replyLang = if (isUz) "Uzbek (O'zbek tili)" else "English"
             val memoryNote = buildMemoryContextBlock()
@@ -954,6 +965,15 @@ Return ONLY valid JSON: {"thought":"voice note summary","action":"chat","params"
         if (messageId <= 0L) return
         orchestratorScope.launch {
             chatMessageDao.setBookmarked(messageId, !currentlyBookmarked)
+        }
+    }
+
+    fun toggleMessageChecklistLine(messageId: Long, currentText: String, lineIndex: Int) {
+        if (messageId <= 0L) return
+        val updated = com.phoneagent.app.data.SmartTasksHelper.toggleCheckboxAtLine(currentText, lineIndex)
+        if (updated == currentText) return
+        orchestratorScope.launch {
+            chatMessageDao.updateText(messageId, updated)
         }
     }
 

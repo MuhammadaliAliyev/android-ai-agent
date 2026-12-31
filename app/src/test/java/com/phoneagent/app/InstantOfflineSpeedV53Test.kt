@@ -129,6 +129,7 @@ class InstantOfflineSpeedV53Test {
             override suspend fun deleteByThread(threadId: Long) {}
             override suspend fun deleteFromMessage(threadId: Long, fromMessageId: Long) {}
             override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
+        override suspend fun updateText(messageId: Long, newText: String) {}
         }
 
         val llmProvider = mockk<LlmProvider>()

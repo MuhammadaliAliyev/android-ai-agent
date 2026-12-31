@@ -201,6 +201,30 @@ class MainViewModel @Inject constructor(
         return next
     }
 
+    val smartTasks: StateFlow<List<com.phoneagent.app.data.SmartTaskItem>> = settingsRepo.smartTasks
+
+    fun addSmartTask(title: String): Boolean =
+        settingsRepo.addSmartTask(title, settingsRepo.activeThreadId.value) != null
+
+    fun addSmartTasksBulk(titles: List<String>): Int =
+        settingsRepo.addSmartTasksBulk(titles, settingsRepo.activeThreadId.value)
+
+    fun toggleSmartTask(id: Long) {
+        settingsRepo.toggleSmartTask(id)
+    }
+
+    fun deleteSmartTask(id: Long) {
+        settingsRepo.deleteSmartTask(id)
+    }
+
+    fun clearCompletedSmartTasks() {
+        settingsRepo.clearCompletedSmartTasks()
+    }
+
+    fun toggleMessageChecklistLine(messageId: Long, currentText: String, lineIndex: Int) {
+        orchestrator.toggleMessageChecklistLine(messageId, currentText, lineIndex)
+    }
+
     fun toggleMessageBookmark(messageId: Long, currentlyBookmarked: Boolean) {
         orchestrator.toggleMessageBookmark(messageId, currentlyBookmarked)
     }
@@ -468,7 +492,7 @@ class MainViewModel @Inject constructor(
     val apkInstallState: StateFlow<com.phoneagent.app.system.ApkInstallState> =
         com.phoneagent.app.system.InAppApkInstaller.state
 
-    fun checkForAppUpdate(currentVersion: String = "5.7.0") {
+    fun checkForAppUpdate(currentVersion: String = "5.8.0") {
         if (_isCheckingUpdate.value) return
         viewModelScope.launch {
             _isCheckingUpdate.value = true

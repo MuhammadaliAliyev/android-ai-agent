@@ -93,6 +93,7 @@ class WorkflowsV30Test {
         override suspend fun deleteByThread(threadId: Long) { items.removeAll { it.threadId == threadId } }
         override suspend fun deleteFromMessage(threadId: Long, fromMessageId: Long) { items.removeAll { it.threadId == threadId && it.id >= fromMessageId } }
         override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
+        override suspend fun updateText(messageId: Long, newText: String) {}
     }
 
     private class FakeSavedWorkflowDao : SavedWorkflowDao {

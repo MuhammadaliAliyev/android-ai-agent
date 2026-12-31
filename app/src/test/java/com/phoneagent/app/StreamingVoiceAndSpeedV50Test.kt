@@ -185,6 +185,7 @@ class StreamingVoiceAndSpeedV50Test {
                 state.value = storedMessages.toList()
             }
             override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
+        override suspend fun updateText(messageId: Long, newText: String) {}
         }
 
         val cloudProvider = mockk<CloudApiProvider>()

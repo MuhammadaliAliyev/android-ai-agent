@@ -75,6 +75,7 @@ class VoiceNoteAndOfflineQueueV56Test {
             flow.value = messages.toList()
         }
         override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
+        override suspend fun updateText(messageId: Long, newText: String) {}
     }
 
     @Before
