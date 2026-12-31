@@ -32,7 +32,9 @@ enum class ChatFontScale(val multiplier: Float) {
 data class ChatThread(
     val id: Long,
     val title: String,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val isPinned: Boolean = false,
+    val customPersona: String = ""
 )
 
 @Serializable
@@ -121,6 +123,7 @@ data class AgentSettings(
     val instantLocalCommandsEnabled: Boolean = true,
     val assistantTone: AssistantTone = AssistantTone.BALANCED,
     val chatFontScale: ChatFontScale = ChatFontScale.NORMAL,
+    val tokenBudgetLimit: Long = 0L,
     val shakeToAskEnabled: Boolean = false,
     val floatingBubbleEnabled: Boolean = true,
     val bubbleOnlyDuringTasks: Boolean = true,
@@ -135,6 +138,7 @@ data class AgentSettings(
         ttsSpeed = ttsSpeed.coerceIn(0.75f, 1.50f),
         localMaxTokens = localMaxTokens.coerceIn(256, 2048),
         localIdleUnloadMinutes = localIdleUnloadMinutes.coerceIn(0, 30),
+        tokenBudgetLimit = tokenBudgetLimit.coerceAtLeast(0L),
         sttModelName = sttModelName.trim().ifBlank { "whisper-large-v3-turbo" },
         ttsModelName = ttsModelName.trim().ifBlank {
             if (cloudProvider == CloudProviderType.GEMINI) "gemini-2.5-flash-preview-tts"
@@ -207,6 +211,9 @@ class SettingsRepository(
         _onboardingCompleted.value = false
     }
 
+    private fun sortThreads(threads: List<ChatThread>): List<ChatThread> =
+        threads.sortedWith(compareByDescending<ChatThread> { it.isPinned }.thenByDescending { it.updatedAt })
+
     private fun loadChatThreads(): List<ChatThread> {
         val raw = prefs.getString("chat_threads", null)
         val parsed = if (!raw.isNullOrBlank()) {
@@ -217,7 +224,7 @@ class SettingsRepository(
         return if (parsed.isEmpty()) {
             listOf(ChatThread(id = 1L, title = "Asosiy suhbat"))
         } else {
-            parsed.sortedByDescending { it.updatedAt }
+            sortThreads(parsed)
         }
     }
 
@@ -231,7 +238,7 @@ class SettingsRepository(
         val nonEmpty = if (threads.isEmpty()) {
             listOf(ChatThread(id = 1L, title = "Asosiy suhbat"))
         } else {
-            threads.sortedByDescending { it.updatedAt }
+            sortThreads(threads)
         }
         val validActive = if (nonEmpty.any { it.id == activeId }) activeId else nonEmpty.first().id
         prefs.edit()
@@ -269,6 +276,24 @@ class SettingsRepository(
         }
         saveChatThreads(updated)
     }
+
+    fun toggleThreadPinned(threadId: Long) {
+        val updated = _chatThreads.value.map {
+            if (it.id == threadId) it.copy(isPinned = !it.isPinned) else it
+        }
+        saveChatThreads(updated)
+    }
+
+    fun updateThreadPersona(threadId: Long, persona: String) {
+        val clean = persona.trim().take(320)
+        val updated = _chatThreads.value.map {
+            if (it.id == threadId) it.copy(customPersona = clean) else it
+        }
+        saveChatThreads(updated)
+    }
+
+    fun activeThreadPersona(): String =
+        _chatThreads.value.firstOrNull { it.id == _activeThreadId.value }?.customPersona.orEmpty()
 
     fun touchThread(threadId: Long, firstUserMessage: String? = null) {
         val updated = _chatThreads.value.map { t ->
@@ -561,6 +586,7 @@ class SettingsRepository(
                     prefs.getString("chat_font_scale", ChatFontScale.NORMAL.name) ?: ChatFontScale.NORMAL.name
                 )
             }.getOrDefault(ChatFontScale.NORMAL),
+            tokenBudgetLimit = prefs.getLong("token_budget_limit", 0L),
             shakeToAskEnabled = prefs.getBoolean("shake_to_ask", false),
             floatingBubbleEnabled = prefs.getBoolean("floating_bubble", true),
             bubbleOnlyDuringTasks = prefs.getBoolean("bubble_only_during_tasks", true),
@@ -612,6 +638,7 @@ class SettingsRepository(
             .putBoolean("instant_local_commands_enabled", updated.instantLocalCommandsEnabled)
             .putString("assistant_tone", updated.assistantTone.name)
             .putString("chat_font_scale", updated.chatFontScale.name)
+            .putLong("token_budget_limit", updated.tokenBudgetLimit)
             .putBoolean("shake_to_ask", updated.shakeToAskEnabled)
             .putBoolean("floating_bubble", updated.floatingBubbleEnabled)
             .putBoolean("bubble_only_during_tasks", updated.bubbleOnlyDuringTasks)

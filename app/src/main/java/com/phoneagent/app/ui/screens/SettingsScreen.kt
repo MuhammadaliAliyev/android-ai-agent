@@ -1377,12 +1377,15 @@ fun SettingsScreen(vm: MainViewModel) {
                     }
                 }
 
+                val globalCost = com.phoneagent.app.data.UsageCostEstimator.formatUsd(
+                    com.phoneagent.app.data.UsageCostEstimator.estimateUsd(usageStats, settings.cloudModelName, settings.aiMode)
+                )
                 Text(
                     text = if (isUz) {
-                        "So'rovlar: ${usageStats.totalRequests} • Jami tokenlar: ${usageStats.totalTokens} " +
+                        "So'rovlar: ${usageStats.totalRequests} • Jami tokenlar: ${usageStats.totalTokens} (~$globalCost) " +
                             "(Kirish: ${usageStats.promptTokens}, Chiqish: ${usageStats.completionTokens})"
                     } else {
-                        "Requests: ${usageStats.totalRequests} • Total tokens: ${usageStats.totalTokens} " +
+                        "Requests: ${usageStats.totalRequests} • Total tokens: ${usageStats.totalTokens} (~$globalCost) " +
                             "(In: ${usageStats.promptTokens}, Out: ${usageStats.completionTokens})"
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -1399,6 +1402,39 @@ fun SettingsScreen(vm: MainViewModel) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                Text(
+                    text = if (isUz) "💰 Token byudjet limiti (ogohlantirish):" else "💰 Token Budget Limit (Alert):",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    com.phoneagent.app.data.UsageCostEstimator.BUDGET_PRESETS_TOKENS.forEach { limitVal ->
+                        val chipLabel = if (limitVal == 0L) {
+                            if (isUz) "O'chiq" else "Off"
+                        } else {
+                            com.phoneagent.app.data.ApiUsageStats.formatCompact(limitVal)
+                        }
+                        FilterChip(
+                            selected = settings.tokenBudgetLimit == limitVal,
+                            onClick = { vm.updateSettings { it.copy(tokenBudgetLimit = limitVal) } },
+                            label = { Text(chipLabel, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("budget_limit_$limitVal")
+                        )
+                    }
+                }
+                com.phoneagent.app.data.UsageCostEstimator.evaluateBudget(
+                    usageStats.totalTokens,
+                    settings.tokenBudgetLimit
+                )?.let { b ->
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { b.ratio },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 val nonEmptyThreadUsage = chatThreads
                     .map { t -> t to (threadUsageStats[t.id] ?: com.phoneagent.app.data.ApiUsageStats()) }
                     .filter { (_, st) -> st.totalRequests > 0L || st.ttsCalls > 0L }
@@ -1412,13 +1448,16 @@ fun SettingsScreen(vm: MainViewModel) {
                         fontWeight = FontWeight.SemiBold
                     )
                     nonEmptyThreadUsage.take(10).forEach { (thread, st) ->
+                        val tCost = com.phoneagent.app.data.UsageCostEstimator.formatUsd(
+                            com.phoneagent.app.data.UsageCostEstimator.estimateUsd(st, settings.cloudModelName, settings.aiMode)
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    text = thread.title,
+                                    text = (if (thread.isPinned) "📌 " else "") + thread.title,
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
@@ -1426,9 +1465,9 @@ fun SettingsScreen(vm: MainViewModel) {
                                 )
                                 Text(
                                     text = if (isUz) {
-                                        "${st.totalRequests} so'rov • ${st.totalTokens} token (${st.promptTokens}↗ / ${st.completionTokens}↘) • 👁 ${st.visionCalls} • 🔊 ${st.ttsCalls}"
+                                        "${st.totalRequests} so'rov • ${st.totalTokens} tok (~$tCost) • 👁 ${st.visionCalls} • 🔊 ${st.ttsCalls}"
                                     } else {
-                                        "${st.totalRequests} req • ${st.totalTokens} tok (${st.promptTokens}↗ / ${st.completionTokens}↘) • 👁 ${st.visionCalls} • 🔊 ${st.ttsCalls}"
+                                        "${st.totalRequests} req • ${st.totalTokens} tok (~$tCost) • 👁 ${st.visionCalls} • 🔊 ${st.ttsCalls}"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1500,7 +1539,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { vm.checkForAppUpdate("5.4.0") },
+                        onClick = { vm.checkForAppUpdate("5.5.0") },
                         enabled = !isCheckingUpdate,
                         modifier = Modifier
                             .weight(1f)
@@ -1653,7 +1692,7 @@ fun SettingsScreen(vm: MainViewModel) {
         }
 
         Text(
-            text = "PhoneAgent AI v5.4.0",
+            text = "PhoneAgent AI v5.5.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)

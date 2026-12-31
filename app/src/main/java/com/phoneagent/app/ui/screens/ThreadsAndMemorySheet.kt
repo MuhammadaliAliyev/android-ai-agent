@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
@@ -48,8 +49,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.phoneagent.app.data.AiMode
 import com.phoneagent.app.data.ApiUsageStats
 import com.phoneagent.app.data.ChatThread
+import com.phoneagent.app.data.UsageCostEstimator
 import com.phoneagent.app.data.UserMemoryFact
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -60,12 +63,16 @@ internal fun ThreadsAndMemorySheetContent(
     activeThreadId: Long,
     memories: List<UserMemoryFact>,
     threadUsageStats: Map<Long, ApiUsageStats> = emptyMap(),
+    modelName: String = "gemini-2.5-flash",
+    aiMode: AiMode = AiMode.CLOUD_API,
     hasActiveMessages: Boolean = false,
     onSelectThread: (Long) -> Unit,
     onCreateThread: () -> Unit,
     onRenameThread: (Long, String) -> Unit = { _, _ -> },
     onDeleteThread: (Long) -> Unit,
     onResetThreadUsage: (Long) -> Unit = {},
+    onTogglePinThread: (Long) -> Unit = {},
+    onUpdateThreadPersona: (Long, String) -> Unit = { _, _ -> },
     onExportActiveChatCopy: () -> Unit = {},
     onExportActiveChatShare: () -> Unit = {},
     onAddMemory: (String, String) -> Unit,
@@ -77,6 +84,8 @@ internal fun ThreadsAndMemorySheetContent(
     var selectedCategory by remember { mutableStateOf("general") }
     var renamingThreadId by remember { mutableStateOf<Long?>(null) }
     var renameDraft by remember { mutableStateOf("") }
+    var editingPersonaThreadId by remember { mutableStateOf<Long?>(null) }
+    var personaDraft by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -161,6 +170,7 @@ internal fun ThreadsAndMemorySheetContent(
             threads.forEach { thread ->
                 val isSelected = thread.id == activeThreadId
                 val isRenaming = renamingThreadId == thread.id
+                val isEditingPersona = editingPersonaThreadId == thread.id
                 val stats = threadUsageStats[thread.id] ?: ApiUsageStats()
                 ElevatedCard(
                     colors = CardDefaults.elevatedCardColors(
@@ -169,7 +179,7 @@ internal fun ThreadsAndMemorySheetContent(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = !isRenaming) { onSelectThread(thread.id) }
+                        .clickable(enabled = !isRenaming && !isEditingPersona) { onSelectThread(thread.id) }
                 ) {
                     if (isRenaming) {
                         Row(
@@ -197,82 +207,172 @@ internal fun ThreadsAndMemorySheetContent(
                             }
                         }
                     } else {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = thread.title,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (isSelected) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
                                     Text(
-                                        text = if (isUz) "Faol suhbat" else "Active chat",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                if (stats.totalRequests > 0L || stats.ttsCalls > 0L) {
-                                    val tok = ApiUsageStats.formatCompact(stats.totalTokens)
-                                    val inTok = ApiUsageStats.formatCompact(stats.promptTokens)
-                                    val outTok = ApiUsageStats.formatCompact(stats.completionTokens)
-                                    val extras = buildString {
-                                        if (stats.visionCalls > 0L) append(" • 👁 ${stats.visionCalls}")
-                                        if (stats.ttsCalls > 0L) append(" • 🔊 ${stats.ttsCalls}")
-                                    }
-                                    Text(
-                                        text = if (isUz) {
-                                            "📊 ${stats.totalRequests} so'rov • $tok token ($inTok↗/$outTok↘)$extras"
-                                        } else {
-                                            "📊 ${stats.totalRequests} req • $tok tok ($inTok↗/$outTok↘)$extras"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = (if (thread.isPinned) "📌 " else "") + thread.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    if (isSelected) {
+                                        Text(
+                                            text = if (isUz) "Faol suhbat" else "Active chat",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    if (thread.customPersona.isNotBlank()) {
+                                        Text(
+                                            text = "🎭 ${thread.customPersona}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.tertiary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (stats.totalRequests > 0L || stats.ttsCalls > 0L) {
+                                        val tok = ApiUsageStats.formatCompact(stats.totalTokens)
+                                        val costStr = UsageCostEstimator.formatUsd(
+                                            UsageCostEstimator.estimateUsd(stats, modelName, aiMode)
+                                        )
+                                        val extras = buildString {
+                                            if (stats.visionCalls > 0L) append(" • 👁 ${stats.visionCalls}")
+                                            if (stats.ttsCalls > 0L) append(" • 🔊 ${stats.ttsCalls}")
+                                        }
+                                        Text(
+                                            text = if (isUz) {
+                                                "📊 ${stats.totalRequests} so'rov • $tok tok (~$costStr)$extras"
+                                            } else {
+                                                "📊 ${stats.totalRequests} req • $tok tok (~$costStr)$extras"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
-                            }
-                            if (stats.totalRequests > 0L || stats.ttsCalls > 0L) {
-                                androidx.compose.material3.TextButton(
-                                    onClick = { onResetThreadUsage(thread.id) },
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                                ) {
-                                    Text(
-                                        text = if (isUz) "0" else "0",
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = {
-                                    renamingThreadId = thread.id
-                                    renameDraft = thread.title
-                                },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Edit,
-                                    contentDescription = if (isUz) "Nomini o'zgartirish" else "Rename",
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            if (threads.size > 1) {
                                 IconButton(
-                                    onClick = { onDeleteThread(thread.id) },
-                                    modifier = Modifier.size(32.dp)
+                                    onClick = { onTogglePinThread(thread.id) },
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .testTag("pin_thread_${thread.id}")
                                 ) {
                                     Icon(
-                                        Icons.Default.DeleteOutline,
-                                        contentDescription = if (isUz) "O'chirish" else "Delete",
-                                        modifier = Modifier.size(18.dp)
+                                        Icons.Default.PushPin,
+                                        contentDescription = if (thread.isPinned) {
+                                            if (isUz) "Qadashni olish" else "Unpin"
+                                        } else {
+                                            if (isUz) "Yuqoriga qadash" else "Pin chat"
+                                        },
+                                        tint = if (thread.isPinned) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(16.dp)
                                     )
+                                }
+                                androidx.compose.material3.TextButton(
+                                    onClick = {
+                                        if (isEditingPersona) {
+                                            editingPersonaThreadId = null
+                                        } else {
+                                            editingPersonaThreadId = thread.id
+                                            personaDraft = thread.customPersona
+                                        }
+                                    },
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                    modifier = Modifier.testTag("persona_thread_${thread.id}")
+                                ) {
+                                    Text("🎭", style = MaterialTheme.typography.labelMedium)
+                                }
+                                IconButton(
+                                    onClick = {
+                                        renamingThreadId = thread.id
+                                        renameDraft = thread.title
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = if (isUz) "Nomini o'zgartirish" else "Rename",
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                                if (threads.size > 1) {
+                                    IconButton(
+                                        onClick = { onDeleteThread(thread.id) },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = if (isUz) "O'chirish" else "Delete",
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (isEditingPersona) {
+                                HorizontalDivider()
+                                Text(
+                                    text = if (isUz) "🎭 Ushbu suhbat uchun maxsus rol:" else "🎭 Custom Role for This Chat:",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    UsageCostEstimator.PERSONA_PRESETS.forEach { preset ->
+                                        FilterChip(
+                                            selected = personaDraft.trim() == preset.instruction,
+                                            onClick = {
+                                                personaDraft = preset.instruction
+                                                onUpdateThreadPersona(thread.id, preset.instruction)
+                                            },
+                                            label = { Text(preset.label(isUz), style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = personaDraft,
+                                    onValueChange = { personaDraft = it.take(320) },
+                                    label = {
+                                        Text(if (isUz) "Yoki o'z rolingizni yozing (ixtiyoriy)" else "Or write a custom role (optional)")
+                                    },
+                                    maxLines = 2,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    if (stats.totalRequests > 0L) {
+                                        androidx.compose.material3.TextButton(
+                                            onClick = { onResetThreadUsage(thread.id) }
+                                        ) {
+                                            Text(if (isUz) "Sarfni 0 ga tushirish" else "Reset Usage")
+                                        }
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            onUpdateThreadPersona(thread.id, personaDraft)
+                                            editingPersonaThreadId = null
+                                        }
+                                    ) {
+                                        Text(if (isUz) "Saqlash" else "Save")
+                                    }
                                 }
                             }
                         }

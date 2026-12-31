@@ -707,15 +707,25 @@ fun ChatHomeScreen(
         }
     }
 
-    // Active Chat vs Overall Token & Usage Breakdown Dialog (v5.2)
+    // Active Chat vs Overall Token & Usage Breakdown Dialog (v5.2 + v5.5 USD cost & budget)
     if (showChatStatsDialog) {
         val currentStats = threadUsageStats[activeThreadId] ?: com.phoneagent.app.data.ApiUsageStats()
         val activeTitle = chatThreads.firstOrNull { it.id == activeThreadId }?.title
             ?: if (isUz) "Joriy suhbat" else "Current chat"
+        val currentCost = com.phoneagent.app.data.UsageCostEstimator.formatUsd(
+            com.phoneagent.app.data.UsageCostEstimator.estimateUsd(currentStats, settings.cloudModelName, settings.aiMode)
+        )
+        val totalCost = com.phoneagent.app.data.UsageCostEstimator.formatUsd(
+            com.phoneagent.app.data.UsageCostEstimator.estimateUsd(usageStats, settings.cloudModelName, settings.aiMode)
+        )
+        val budgetStatus = com.phoneagent.app.data.UsageCostEstimator.evaluateBudget(
+            usageStats.totalTokens,
+            settings.tokenBudgetLimit
+        )
         AlertDialog(
             onDismissRequest = { showChatStatsDialog = false },
             title = {
-                Text(if (isUz) "📊 Token va foydalanish statistikasi" else "📊 Token & Usage Stats")
+                Text(if (isUz) "📊 Token va xarajat statistikasi" else "📊 Token & Cost Stats")
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -727,11 +737,11 @@ fun ChatHomeScreen(
                     )
                     Text(
                         text = if (isUz) {
-                            "• So'rovlar: ${currentStats.totalRequests}\n" +
+                            "• So'rovlar: ${currentStats.totalRequests} • Taxminiy narx: ~$currentCost\n" +
                                 "• Jami tokenlar: ${currentStats.totalTokens} (Kirish: ${currentStats.promptTokens}, Chiqish: ${currentStats.completionTokens})\n" +
                                 "• Vision: ${currentStats.visionCalls} • Cloud TTS: ${currentStats.ttsCalls} • Zaxira: ${currentStats.fallbackSaves}"
                         } else {
-                            "• Requests: ${currentStats.totalRequests}\n" +
+                            "• Requests: ${currentStats.totalRequests} • Est. cost: ~$currentCost\n" +
                                 "• Total tokens: ${currentStats.totalTokens} (In: ${currentStats.promptTokens}, Out: ${currentStats.completionTokens})\n" +
                                 "• Vision: ${currentStats.visionCalls} • Cloud TTS: ${currentStats.ttsCalls} • Fallbacks: ${currentStats.fallbackSaves}"
                         },
@@ -745,17 +755,30 @@ fun ChatHomeScreen(
                     )
                     Text(
                         text = if (isUz) {
-                            "• So'rovlar: ${usageStats.totalRequests}\n" +
+                            "• So'rovlar: ${usageStats.totalRequests} • Taxminiy narx: ~$totalCost\n" +
                                 "• Jami tokenlar: ${usageStats.totalTokens} (Kirish: ${usageStats.promptTokens}, Chiqish: ${usageStats.completionTokens})\n" +
                                 "• Vision: ${usageStats.visionCalls} • Cloud TTS: ${usageStats.ttsCalls} • Zaxira: ${usageStats.fallbackSaves}"
                         } else {
-                            "• Requests: ${usageStats.totalRequests}\n" +
+                            "• Requests: ${usageStats.totalRequests} • Est. cost: ~$totalCost\n" +
                                 "• Total tokens: ${usageStats.totalTokens} (In: ${usageStats.promptTokens}, Out: ${usageStats.completionTokens})\n" +
                                 "• Vision: ${usageStats.visionCalls} • Cloud TTS: ${usageStats.ttsCalls} • Fallbacks: ${usageStats.fallbackSaves}"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    budgetStatus?.let { b ->
+                        val limitFmt = com.phoneagent.app.data.ApiUsageStats.formatCompact(b.limitTokens)
+                        val usedFmt = com.phoneagent.app.data.ApiUsageStats.formatCompact(b.usedTokens)
+                        Text(
+                            text = if (isUz) "💰 Token limiti: $usedFmt / $limitFmt" else "💰 Token budget: $usedFmt / $limitFmt",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (b.isExceeded) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                        )
+                        LinearProgressIndicator(
+                            progress = { b.ratio },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -782,6 +805,8 @@ fun ChatHomeScreen(
                 activeThreadId = activeThreadId,
                 memories = userMemories,
                 threadUsageStats = threadUsageStats,
+                modelName = settings.cloudModelName,
+                aiMode = settings.aiMode,
                 hasActiveMessages = conversation.isNotEmpty(),
                 onSelectThread = { id ->
                     vm.selectChatThread(id)
@@ -794,6 +819,8 @@ fun ChatHomeScreen(
                 onRenameThread = { id, title -> vm.renameChatThread(id, title) },
                 onDeleteThread = { id -> vm.deleteChatThread(id) },
                 onResetThreadUsage = { id -> vm.resetThreadUsageStats(id) },
+                onTogglePinThread = { id -> vm.toggleThreadPinned(id) },
+                onUpdateThreadPersona = { id, persona -> vm.updateThreadPersona(id, persona) },
                 onExportActiveChatCopy = {
                     copyToDeviceClipboard(context, vm.exportActiveConversationMarkdown())
                     showThreadsMemorySheet = false
@@ -1047,14 +1074,14 @@ fun ChatHomeScreen(
                 modifier = Modifier.testTag("bookmarks_chip")
             )
 
-            // 1-tap Active Chat Token & Usage Breakdown chip (v5.2)
+            // 1-tap Active Chat Token & Usage Breakdown chip (v5.2 + v5.5)
             val activeStats = threadUsageStats[activeThreadId] ?: com.phoneagent.app.data.ApiUsageStats()
             AssistChip(
                 onClick = { showChatStatsDialog = true },
                 label = {
                     val tokText = com.phoneagent.app.data.ApiUsageStats.formatCompact(activeStats.totalTokens)
                     val chipText = if (activeStats.totalRequests > 0L) {
-                        if (isUz) "📊 $tokText tok" else "📊 $tokText tok"
+                        "📊 $tokText tok"
                     } else {
                         if (isUz) "📊 Sarf" else "📊 Usage"
                     }
@@ -1062,6 +1089,21 @@ fun ChatHomeScreen(
                 },
                 modifier = Modifier.testTag("chat_usage_chip")
             )
+
+            // Active Chat Custom Persona badge when set (v5.5)
+            val activeThreadObj = chatThreads.firstOrNull { it.id == activeThreadId }
+            if (activeThreadObj != null && activeThreadObj.customPersona.isNotBlank()) {
+                AssistChip(
+                    onClick = { showThreadsMemorySheet = true },
+                    label = {
+                        Text(
+                            text = if (isUz) "🎭 Rol faol" else "🎭 Persona",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    },
+                    modifier = Modifier.testTag("active_persona_chip")
+                )
+            }
 
             // 1-tap Notification Digest chip ("🔔 Xabarlar") — runs on demand with zero battery drain (v4.6)
             val notifCount = recentNotifications.size
@@ -1139,6 +1181,45 @@ fun ChatHomeScreen(
         )
 
         Spacer(Modifier.height(6.dp))
+
+        // Soft Token Budget Warning Banner (v5.5)
+        val chatBudgetStatus = com.phoneagent.app.data.UsageCostEstimator.evaluateBudget(
+            usageStats.totalTokens,
+            settings.tokenBudgetLimit
+        )
+        if (chatBudgetStatus != null && (chatBudgetStatus.isWarning || chatBudgetStatus.isExceeded)) {
+            val usedFmt = com.phoneagent.app.data.ApiUsageStats.formatCompact(chatBudgetStatus.usedTokens)
+            val limFmt = com.phoneagent.app.data.ApiUsageStats.formatCompact(chatBudgetStatus.limitTokens)
+            Surface(
+                color = if (chatBudgetStatus.isExceeded) MaterialTheme.colorScheme.errorContainer
+                else MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .testTag("token_budget_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (chatBudgetStatus.isExceeded) {
+                            if (isUz) "⚠️ Token limiti oshdi: $usedFmt / $limFmt"
+                            else "⚠️ Token limit exceeded: $usedFmt / $limFmt"
+                        } else {
+                            if (isUz) "💰 Token limitiga yaqinlashdingiz: $usedFmt / $limFmt"
+                            else "💰 Approaching token budget: $usedFmt / $limFmt"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { showChatStatsDialog = true }) {
+                        Text(if (isUz) "Ko'rish" else "View")
+                    }
+                }
+            }
+        }
 
         // Main Chat / Categorized Welcome Area
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {

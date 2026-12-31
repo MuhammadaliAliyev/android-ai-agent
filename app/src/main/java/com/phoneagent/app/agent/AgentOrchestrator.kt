@@ -153,10 +153,14 @@ class AgentOrchestrator @Inject constructor(
 
     internal fun buildToneContextBlock(): String {
         val cfg = settingsRepo.settings.value
-        return com.phoneagent.app.data.PersonalizationHelpers.buildToneInstruction(
+        val tonePart = com.phoneagent.app.data.PersonalizationHelpers.buildToneInstruction(
             tone = cfg.assistantTone,
             langCode = cfg.language
         )
+        val personaPart = com.phoneagent.app.data.UsageCostEstimator.buildPersonaContextBlock(
+            settingsRepo.activeThreadPersona()
+        )
+        return "$tonePart$personaPart"
     }
 
     private fun buildSystemPrompt(
