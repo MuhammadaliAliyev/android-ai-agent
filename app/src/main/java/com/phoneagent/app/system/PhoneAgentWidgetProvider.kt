@@ -12,7 +12,11 @@ import com.phoneagent.app.R
 import com.phoneagent.app.overlay.OverlayHudService
 
 /**
- * Home Screen Widget for 1-tap access to PhoneAgent chat and floating voice assistant.
+ * Home Screen Widget 2.0 (v4.9) for 1-tap access to:
+ * - Chat (root tap)
+ * - ☀️ Daily Briefing (`widget_btn_brief`)
+ * - 🔔 Notification Digest (`widget_btn_digest`)
+ * - 🎙 Voice / Floating Bubble (`widget_btn_bubble`)
  */
 class PhoneAgentWidgetProvider : AppWidgetProvider() {
 
@@ -38,10 +42,10 @@ class PhoneAgentWidgetProvider : AppWidgetProvider() {
                 }
                 OverlayHudService.sendAction(context, action)
             } else {
-                val open = Intent(context, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    putExtra(OverlayHudService.EXTRA_REQUEST_MIC, true)
-                }
+                val open = QuickEntryActions.buildQuickActionIntent(
+                    context,
+                    QuickEntryActions.ACTION_LIVE_VOICE
+                )
                 context.startActivity(open)
             }
         }
@@ -71,9 +75,25 @@ class PhoneAgentWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
+            val briefPi = PendingIntent.getActivity(
+                context,
+                4403,
+                QuickEntryActions.buildQuickActionIntent(context, QuickEntryActions.ACTION_DAILY_BRIEF),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val digestPi = PendingIntent.getActivity(
+                context,
+                4404,
+                QuickEntryActions.buildQuickActionIntent(context, QuickEntryActions.ACTION_NOTIF_DIGEST),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
             return RemoteViews(context.packageName, R.layout.widget_phoneagent).apply {
                 setOnClickPendingIntent(R.id.widget_root, openAppPi)
                 setOnClickPendingIntent(R.id.widget_btn_bubble, bubblePi)
+                setOnClickPendingIntent(R.id.widget_btn_brief, briefPi)
+                setOnClickPendingIntent(R.id.widget_btn_digest, digestPi)
                 setTextViewText(
                     R.id.widget_status,
                     if (OverlayHudService.isRunningService.value) {

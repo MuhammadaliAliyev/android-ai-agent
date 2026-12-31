@@ -86,6 +86,15 @@ object StorageHygieneManager {
                 }
             }
         }
+        val cameraDir = File(context.cacheDir, "camera")
+        val cameraRetentionMs = 2L * 60L * 60L * 1000L
+        if (cameraDir.exists() && cameraDir.isDirectory) {
+            cameraDir.listFiles()?.forEach { file ->
+                if (file.isFile && (now - file.lastModified()) > cameraRetentionMs) {
+                    if (file.delete()) deleted++
+                }
+            }
+        }
         deleted += enforceTtsCacheBudget(getTtsCacheDir(context))
         return deleted
     }
@@ -105,12 +114,14 @@ object StorageHygieneManager {
                 if (f.delete()) freed += len
             }
         }
-        val updatesDir = File(context.cacheDir, "updates")
-        if (updatesDir.exists() && updatesDir.isDirectory) {
-            updatesDir.listFiles()?.forEach { f ->
-                if (f.isFile) {
-                    val len = f.length()
-                    if (f.delete()) freed += len
+        listOf("updates", "camera").forEach { sub ->
+            val dir = File(context.cacheDir, sub)
+            if (dir.exists() && dir.isDirectory) {
+                dir.listFiles()?.forEach { f ->
+                    if (f.isFile) {
+                        val len = f.length()
+                        if (f.delete()) freed += len
+                    }
                 }
             }
         }
@@ -143,11 +154,13 @@ object StorageHygieneManager {
         val tempRootBytes = context.cacheDir.listFiles()
             ?.filter { it.isFile && it.name.startsWith("cloud_tts_") }
             ?.sumOf { it.length().coerceAtLeast(0L) } ?: 0L
-        val updatesDir = File(context.cacheDir, "updates")
-        val updatesBytes = if (updatesDir.exists() && updatesDir.isDirectory) {
-            updatesDir.listFiles()?.filter { it.isFile }?.sumOf { it.length().coerceAtLeast(0L) } ?: 0L
-        } else 0L
-        val tempBytes = tempRootBytes + updatesBytes
+        val extraCacheBytes = listOf("updates", "camera").sumOf { sub ->
+            val dir = File(context.cacheDir, sub)
+            if (dir.exists() && dir.isDirectory) {
+                dir.listFiles()?.filter { it.isFile }?.sumOf { it.length().coerceAtLeast(0L) } ?: 0L
+            } else 0L
+        }
+        val tempBytes = tempRootBytes + extraCacheBytes
 
         val dbFile = context.getDatabasePath("phone_agent.db")
         val dbDir = dbFile.parentFile

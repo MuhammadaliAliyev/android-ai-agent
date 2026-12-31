@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">PhoneAgent AI</string>
+    <string name="process_text_label" translatable="false">✦ PhoneAgent AI</string>
     <string name="accessibility_service_label">PhoneAgent Control Engine</string>
     <string name="accessibility_service_description">Allows PhoneAgent AI to observe screen elements and perform actions on your behalf.</string>
     <string name="status_idle">Ready • Tap Mic to speak</string>
@@ -9,7 +10,17 @@
     <string name="qs_tile_label">PhoneAgent</string>
     <string name="widget_status_ready">Ready • Tap to chat</string>
     <string name="widget_status_active">Bubble active</string>
-    <string name="widget_btn_bubble">Voice</string>
+    <string name="widget_btn_bubble">🎙 Voice</string>
+    <string name="widget_btn_brief" translatable="false">☀️</string>
+    <string name="widget_btn_digest" translatable="false">🔔</string>
+    <string name="shortcut_voice_short">Voice Mode</string>
+    <string name="shortcut_voice_long">🎙 Hands-Free Voice Chat</string>
+    <string name="shortcut_brief_short">Daily Brief</string>
+    <string name="shortcut_brief_long">☀️ 30-Second Daily Briefing</string>
+    <string name="shortcut_digest_short">Messages</string>
+    <string name="shortcut_digest_long">🔔 Notification Digest</string>
+    <string name="shortcut_screen_short">Screen Q&amp;A</string>
+    <string name="shortcut_screen_long">👁 Analyze Current Screen</string>
     <string name="notification_listener_label">PhoneAgent Notification Reader</string>
     <string name="voice_interaction_label">PhoneAgent AI Assistant</string>
 </resources>

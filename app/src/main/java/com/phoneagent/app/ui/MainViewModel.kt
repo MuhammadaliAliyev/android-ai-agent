@@ -107,11 +107,25 @@ class MainViewModel @Inject constructor(
     private val _sharedInputText = MutableStateFlow<String?>(null)
     val sharedInputText: StateFlow<String?> = _sharedInputText
 
+    private val _pendingQuickAction = MutableStateFlow<String?>(null)
+    val pendingQuickAction: StateFlow<String?> = _pendingQuickAction
+
     val recentNotifications: StateFlow<List<com.phoneagent.app.system.CapturedNotification>> =
         com.phoneagent.app.system.NotificationStore.recent
 
     private val _pendingMemorySuggestion = MutableStateFlow<com.phoneagent.app.data.MemorySuggestion?>(null)
     val pendingMemorySuggestion: StateFlow<com.phoneagent.app.data.MemorySuggestion?> = _pendingMemorySuggestion
+
+    fun enqueueQuickAction(action: String) {
+        val clean = action.trim()
+        if (clean.isNotEmpty()) {
+            _pendingQuickAction.value = clean
+        }
+    }
+
+    fun consumePendingQuickAction() {
+        _pendingQuickAction.value = null
+    }
 
     fun submitGoal(goal: String) {
         val attachment = _pendingAttachment.value
@@ -385,7 +399,7 @@ class MainViewModel @Inject constructor(
     val apkInstallState: StateFlow<com.phoneagent.app.system.ApkInstallState> =
         com.phoneagent.app.system.InAppApkInstaller.state
 
-    fun checkForAppUpdate(currentVersion: String = "4.8.0") {
+    fun checkForAppUpdate(currentVersion: String = "4.9.0") {
         if (_isCheckingUpdate.value) return
         viewModelScope.launch {
             _isCheckingUpdate.value = true

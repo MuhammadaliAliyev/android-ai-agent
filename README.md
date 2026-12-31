@@ -1,15 +1,15 @@
-# PhoneAgent AI v4.8
+# PhoneAgent AI v4.9
 
-Autonomous Multimodal Android AI Assistant (`com.phoneagent.app`) — **Tushunarli Xatolar + 1-Bosishda Yechim, `FileProvider` Orqali Ilova Ichida APK Yangilash, Avtomatik Updates Kesh Gigiyenasi**, **Hands-Free Ovozli Suhbat Oynasi, `☀️ Kunlik Xulosa`**, **1-Bosishli Lokal SLM `.task` Yuklovchi**, **Tezkor Matn Shablonlari, `🔔 Xabarlar` Bildirishnomalar Xulosasi, `💾 Xotiraga saqlash`**, **Tezkor Chat Amallari, Suhbatlardan Qidiruv va Markdown Eksport**, **Jonli Internet Qidiruv**, **Rasm/PDF/Hujjat biriktirish**, **Biometrik Tasdiq**, **To‘liq Zaxira**, **Ovoz 3.0**, **Ko‘p Suhbatli Chatlar**, **AES-256 Shaxsiy Xotira**, **"👁 Ekranga qara"**, va **Vision Set-of-Mark**.
+Autonomous Multimodal Android AI Assistant (`com.phoneagent.app`) — **Har qanday ilovadan matnni belgilab so'rash (`ACTION_PROCESS_TEXT`), 📷 Kameradan 1-bosishda rasmga olib tahlil qilish, Launcher Yorliqlari & Vidjet 2.0**, **Tushunarli Xatolar + 1-Bosishda Yechim, `FileProvider` APK Yangilash**, **Hands-Free Ovozli Suhbat & `☀️ Kunlik Xulosa`**, **1-Bosishli Lokal SLM `.task` Yuklovchi**, **Tezkor Matn Shablonlari, `🔔 Xabarlar` Xulosasi, `💾 Xotiraga saqlash`**, **Tezkor Chat Amallari, Qidiruv va Markdown Eksport**, **Jonli Internet Qidiruv**, **Rasm/PDF/Hujjat biriktirish**, **Biometrik Tasdiq**, **To‘liq Zaxira**, **Ovoz 3.0**, **Ko‘p Suhbatli Chatlar**, **AES-256 Shaxsiy Xotira**, va **Vision Set-of-Mark**.
 
-## Yangi imkoniyatlar (v4.8)
+## Yangi imkoniyatlar (v4.9)
 
-1. **💡 Tushunarli xato xabarlari + 1-bosishda yechim (`ErrorRecoveryHelper` + `ChatMessageBubble`):**
-   - Texnik xato kodlari (`401`, `429`, `timeout`, `Accessibility`, `MediaPipe`) o'rniga aniq o'zbekcha tushuntirish va bevosita xato xabari ostida 1 bosishli yechim tugmalari (**🔄 Zaxira provayderga o'tish**, **⚙️ API sozlamalari**, **🛡 Ruxsatni yoqish**, **🔁 Qayta urinish**).
-2. **📦 Ilova ichida APK yangilash (`InAppApkInstaller` + `FileProvider`):**
-   - GitHub Releases'dan `.apk` faylini jonli progress bilan yuklab to'g'ridan-to'g'ri tizim o'rnatuvchisini ochish hamda **Sozlamalar → Tizim → APK'dan o'rnatish** orqali telefonga yuklangan APK'ni 1 bosishda o'rnatish.
-3. **🧹 Yangilanish kesh gigiyenasi (`StorageHygieneManager`):**
-   - Yuklangan vaqtinchalik APK fayllari (`cacheDir/updates/`) 24 soatdan so'ng yoki "Keshni tozalash" bosilganda avtomatik o'chiriladi — telefon xotirasi hech qachon to'lib ketmaydi.
+1. **✦ Matnni belgilab 1 bosishda so'rash (`ACTION_PROCESS_TEXT`):**
+   - Telegram, Chrome, PDF yoki boshqa istalgan ilovada matnni belgilaganingizda *Nusxalash / Ulashish* yonida **`✦ PhoneAgent AI`** chiqadi — 1 bosishda chatga tushadi va darhol **🌐 Tarjima / ✨ Chiroyli yoz / 📝 Xulosa / ✅ Tekshir** bilan ishlanadi.
+2. **📷 Kameradan rasmga olib tahlil qilish (`TakePicture` + `FileProvider`):**
+   - Chat'dagi `📎` tugmasi orqali chek, hujjat, dori yo'riqnomasi yoki savolni to'g'ridan-to'g'ri kameradan rasmga olib so'rash mumkin; vaqtinchalik kesh fayllari `StorageHygieneManager` tomonidan avtomatik tozalanadi.
+3. **⚡ Launcher Yorliqlari va Bosh Ekran Vidjeti 2.0 (`shortcuts.xml` + `PhoneAgentWidgetProvider`):**
+   - Ilova belgisini bosib turganda (yoki bosh ekran vidjetidan) 1 bosishda **🎙 Ovozli suhbat**, **☀️ Kunlik xulosa**, **🔔 Xabarlar** va **👁 Ekranga qara** ga to'g'ridan-to'g'ri kirish.
 
 ## Yig'ish va Testlash (Build & Test)
 

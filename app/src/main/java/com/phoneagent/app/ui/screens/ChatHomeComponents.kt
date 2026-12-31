@@ -148,8 +148,8 @@ internal fun EmptyAssistantWelcome(
         ) {
             Column(Modifier.padding(16.dp)) {
                 Text(
-                    text = if (isUz) "Salom! Men PhoneAgent AI v4.8 yordamchisiman ✦"
-                    else "Hello! I'm PhoneAgent AI v4.8 ✦",
+                    text = if (isUz) "Salom! Men PhoneAgent AI v4.9 yordamchisiman ✦"
+                    else "Hello! I'm PhoneAgent AI v4.9 ✦",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )

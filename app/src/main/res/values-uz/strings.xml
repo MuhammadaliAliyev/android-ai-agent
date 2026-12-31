@@ -7,9 +7,17 @@
     <string name="btn_confirm">Tasdiqlash</string>
     <string name="btn_cancel">Bekor qilish</string>
     <string name="qs_tile_label">PhoneAgent</string>
-    <string name="widget_status_ready">Tayyor • Yozish uchun bosing</string>
-    <string name="widget_status_active">Tugma faol</string>
-    <string name="widget_btn_bubble">Ovoz</string>
+    <string name="widget_status_ready">Tayyor • Bosib so‘rang</string>
+    <string name="widget_status_active">Suzuvchi tugma faol</string>
+    <string name="widget_btn_bubble">🎙 Ovoz</string>
+    <string name="shortcut_voice_short">Ovozli suhbat</string>
+    <string name="shortcut_voice_long">🎙 Hands-Free ovozli suhbat</string>
+    <string name="shortcut_brief_short">Kunlik xulosa</string>
+    <string name="shortcut_brief_long">☀️ Kunlik 30 soniyalik xulosa</string>
+    <string name="shortcut_digest_short">Xabarlar</string>
+    <string name="shortcut_digest_long">🔔 Bildirishnomalar xulosasi</string>
+    <string name="shortcut_screen_short">Ekranga qara</string>
+    <string name="shortcut_screen_long">👁 Ekranni tahlil qilish</string>
     <string name="notification_listener_label">PhoneAgent Bildirishnoma O‘quvchi</string>
     <string name="voice_interaction_label">PhoneAgent AI Yordamchi</string>
 </resources>

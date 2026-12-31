@@ -168,6 +168,7 @@ fun ChatHomeScreen(
     val isLoadingAttachment by vm.isLoadingAttachment.collectAsState()
     val attachmentError by vm.attachmentError.collectAsState()
     val sharedInputText by vm.sharedInputText.collectAsState()
+    val pendingQuickAction by vm.pendingQuickAction.collectAsState()
     val pendingConfirmation by vm.pendingConfirmation.collectAsState()
     val recentNotifications by vm.recentNotifications.collectAsState()
     val pendingMemorySuggestion by vm.pendingMemorySuggestion.collectAsState()
@@ -194,6 +195,8 @@ fun ChatHomeScreen(
     var showExportChatDialog by remember { mutableStateOf(false) }
     var showNotifAccessDialog by remember { mutableStateOf(false) }
     var showHandsFreeOverlay by remember { mutableStateOf(false) }
+    var showAttachMenu by remember { mutableStateOf(false) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var editingUserMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editingUserText by remember { mutableStateOf("") }
     var copiedMsgId by remember { mutableStateOf<Long?>(null) }
@@ -215,6 +218,16 @@ fun ChatHomeScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             vm.attachFromUri(context, uri)
+        }
+    }
+
+    val cameraCaptureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success: Boolean ->
+        val captured = pendingCameraUri
+        pendingCameraUri = null
+        if (success && captured != null) {
+            vm.attachFromUri(context, captured)
         }
     }
 
@@ -312,6 +325,35 @@ fun ChatHomeScreen(
         } else {
             pendingLiveStartAfterPermission = false
             micPermissionDeniedBanner = true
+        }
+    }
+
+    LaunchedEffect(pendingQuickAction) {
+        val action = pendingQuickAction ?: return@LaunchedEffect
+        vm.consumePendingQuickAction()
+        when (action) {
+            com.phoneagent.app.system.QuickEntryActions.ACTION_LIVE_VOICE -> {
+                if (vm.voiceManager.hasMicPermission()) {
+                    if (!isLiveMode) vm.toggleLiveMode()
+                } else {
+                    pendingLiveStartAfterPermission = true
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+            com.phoneagent.app.system.QuickEntryActions.ACTION_DAILY_BRIEF -> {
+                vm.startDailyBriefing()
+            }
+            com.phoneagent.app.system.QuickEntryActions.ACTION_NOTIF_DIGEST -> {
+                val enabled = com.phoneagent.app.system.NotificationStore.isListenerEnabledInSettings(context)
+                if (!enabled && recentNotifications.isEmpty()) {
+                    showNotifAccessDialog = true
+                } else {
+                    vm.startNotificationDigest(listenerEnabled = enabled)
+                }
+            }
+            com.phoneagent.app.system.QuickEntryActions.ACTION_SCREEN_QA -> {
+                vm.startScreenQa()
+            }
         }
     }
 
@@ -684,7 +726,7 @@ fun ChatHomeScreen(
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
                     !activeThreadTitle.isNullOrBlank() && chatThreads.size > 1 -> "💬 $activeThreadTitle"
-                    else -> if (isUz) "v4.8 • Tezkor, Barqaror & Aqlli" else "v4.8 • Fast, Reliable & Smart"
+                    else -> if (isUz) "v4.9 • 1-Bosishda Kirish & Kamera" else "v4.9 • Quick Entry & Camera"
                 }
                 Text(
                     text = subtitle,
@@ -1393,24 +1435,59 @@ fun ChatHomeScreen(
                     )
                 }
 
-                // Attach Image / PDF / Text Document button (v4.3)
-                IconButton(
-                    onClick = {
-                        attachmentPickerLauncher.launch(
-                            arrayOf("image/*", "application/pdf", "text/*", "application/json")
+                // Attach Camera Photo / Gallery / PDF / Text Document menu (v4.9)
+                Box {
+                    IconButton(
+                        onClick = { showAttachMenu = true },
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("attach_file_button")
+                    ) {
+                        Icon(
+                            Icons.Default.AttachFile,
+                            contentDescription = if (isUz) "Kamera, rasm yoki hujjat" else "Camera, image, or file",
+                            tint = if (pendingAttachment != null) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
                         )
-                    },
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag("attach_file_button")
-                ) {
-                    Icon(
-                        Icons.Default.AttachFile,
-                        contentDescription = if (isUz) "Rasm yoki hujjat biriktirish" else "Attach image or file",
-                        tint = if (pendingAttachment != null) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
-                    )
+                    }
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = showAttachMenu,
+                        onDismissRequest = { showAttachMenu = false }
+                    ) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = {
+                                Text(if (isUz) "📷 Rasmga olish (Kamera)" else "📷 Take Photo (Camera)")
+                            },
+                            onClick = {
+                                showAttachMenu = false
+                                runCatching {
+                                    val (_, uri) = com.phoneagent.app.system.QuickEntryActions.createCameraCaptureUri(context)
+                                    pendingCameraUri = uri
+                                    cameraCaptureLauncher.launch(uri)
+                                }.onFailure {
+                                    Toast.makeText(
+                                        context,
+                                        if (isUz) "Kamerani ochib bo'lmadi" else "Could not open camera",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            modifier = Modifier.testTag("attach_camera_item")
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = {
+                                Text(if (isUz) "📁 Fayl / Galereya (Rasm, PDF)" else "📁 File / Gallery (Image, PDF)")
+                            },
+                            onClick = {
+                                showAttachMenu = false
+                                attachmentPickerLauncher.launch(
+                                    arrayOf("image/*", "application/pdf", "text/*", "application/json")
+                                )
+                            },
+                            modifier = Modifier.testTag("attach_gallery_item")
+                        )
+                    }
                 }
 
                 OutlinedTextField(

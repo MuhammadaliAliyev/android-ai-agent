@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
 
     private val vm: MainViewModel by viewModels()
     private var pendingMicRequestFromOverlay by mutableStateOf(false)
+    private var forceChatTabNonce by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,6 +66,12 @@ class MainActivity : ComponentActivity() {
                 val isLiveMode by vm.isLiveMode.collectAsState()
                 val workflowDraft by vm.lastWorkflowDraft.collectAsState()
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+
+                LaunchedEffect(forceChatTabNonce) {
+                    if (forceChatTabNonce > 0) {
+                        selectedTab = 0
+                    }
+                }
 
                 val overlayMicPermissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
@@ -191,11 +198,14 @@ class MainActivity : ComponentActivity() {
             pendingMicRequestFromOverlay = true
             intent.removeExtra(OverlayHudService.EXTRA_REQUEST_MIC)
         }
+
+        val incomingText = com.phoneagent.app.system.QuickEntryActions.extractIncomingText(intent)
+        if (!incomingText.isNullOrBlank()) {
+            vm.receiveSharedText(incomingText)
+            forceChatTabNonce++
+        }
+
         if (intent.action == Intent.ACTION_SEND) {
-            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
-            if (!sharedText.isNullOrBlank()) {
-                vm.receiveSharedText(sharedText)
-            }
             val sharedUri: android.net.Uri? = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                 intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
             } else {
@@ -204,7 +214,15 @@ class MainActivity : ComponentActivity() {
             }
             if (sharedUri != null) {
                 vm.attachFromUri(applicationContext, sharedUri)
+                forceChatTabNonce++
             }
+        }
+
+        val quickAction = com.phoneagent.app.system.QuickEntryActions.extractQuickAction(intent)
+        if (!quickAction.isNullOrBlank()) {
+            intent.removeExtra(com.phoneagent.app.system.QuickEntryActions.EXTRA_QUICK_ACTION)
+            vm.enqueueQuickAction(quickAction)
+            forceChatTabNonce++
         }
     }
 
