@@ -363,6 +363,9 @@ Safety Rule:
             val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
             _lastResult.value = result
             val isErr = result.startsWith("AI Error") || result.startsWith("AI xatosi")
+            if (isErr && attachment == null && com.phoneagent.app.data.VoiceNoteAndQueueHelper.isLikelyNetworkError(result)) {
+                settingsRepo.enqueueOfflinePrompt(threadId, effectiveGoal)
+            }
 
             chatMessageDao.insert(
                 ChatMessageEntity(
@@ -789,6 +792,145 @@ Return ONLY valid JSON: {"thought":"daily briefing","action":"chat","params":{},
             val parsed = StrictActionParser.parseOrChatFallback(raw)
             val answer = parsed.getOrNull()?.message?.trim().orEmpty().ifBlank { raw.trim() }
             recordStep(_currentGoal.value, 1, "Daily briefing generated", "chat", "SUCCESS")
+            updateStatus(if (isUz) "Tayyor" else "Ready")
+            return answer
+        } finally {
+            _isRunning.value = false
+            _isVisionActive.value = false
+            _currentStep.value = 0
+            _streamingReply.value = ""
+        }
+    }
+
+    /**
+     * 1-Tap Quick Voice Note ("🎙 Eslatma -> Xulosa + Vazifalar", v5.6):
+     * Turns a spoken idea or meeting transcript into a structured Markdown summary + action checklist.
+     */
+    fun startVoiceNoteSummary(transcript: String) {
+        val clean = transcript.trim()
+        if (clean.isEmpty() || _isRunning.value) return
+        activeJob = orchestratorScope.launch {
+            val cfg = settingsRepo.settings.value
+            val isUz = cfg.language == "uz"
+            val threadId = settingsRepo.activeThreadId.value
+            val userBubble = com.phoneagent.app.data.VoiceNoteAndQueueHelper.formatVoiceNoteUserBubble(clean, isUz)
+
+            chatMessageDao.insert(
+                ChatMessageEntity(isUser = true, text = userBubble, threadId = threadId)
+            )
+            settingsRepo.touchThread(threadId, firstUserMessage = userBubble)
+
+            val startedAtMs = System.currentTimeMillis()
+            val summary = summarizeVoiceNote(clean)
+            val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
+            _lastResult.value = summary
+            val isErr = summary.startsWith("AI Error") || summary.startsWith("AI xatosi")
+            if (isErr && com.phoneagent.app.data.VoiceNoteAndQueueHelper.isLikelyNetworkError(summary)) {
+                settingsRepo.enqueueOfflinePrompt(threadId, userBubble)
+            }
+            chatMessageDao.insert(
+                ChatMessageEntity(
+                    isUser = false,
+                    text = summary,
+                    isError = isErr,
+                    stepsExecuted = 0,
+                    threadId = threadId,
+                    latencyMs = elapsedMs
+                )
+            )
+            settingsRepo.touchThread(threadId)
+
+            val usedStreamTts = activeTurnUsedStreamingTts
+            activeTurnUsedStreamingTts = false
+            if (usedStreamTts) {
+                voiceManager.finishStreamingSpeech()
+            } else if (settingsRepo.settings.value.voiceOutputEnabled) {
+                voiceManager.speak(summary, settingsRepo.settings.value.language)
+            }
+        }
+    }
+
+    suspend fun summarizeVoiceNote(transcript: String): String {
+        val cfg = settingsRepo.settings.value
+        val isUz = cfg.language == "uz"
+        stopRequested = false
+        activeTurnUsedStreamingTts = false
+        _isRunning.value = true
+        _isVisionActive.value = false
+        _streamingReply.value = ""
+        _currentGoal.value = if (isUz) "Ovozli eslatma xulosasi" else "Voice Note Summary"
+        _currentStep.value = 1
+        _trace.value = emptyList()
+
+        try {
+            updateStatus(if (isUz) "🎙 Ovozli eslatma tuzilmoqda..." else "🎙 Structuring voice note...")
+            val replyLang = if (isUz) "Uzbek (O'zbek tili)" else "English"
+            val memoryNote = buildMemoryContextBlock()
+            val prompt = com.phoneagent.app.data.VoiceNoteAndQueueHelper.buildVoiceNoteSummaryPrompt(
+                transcript = transcript,
+                isUz = isUz
+            )
+            val provider = llmRouter.activeProvider(1, requiresVision = false)
+
+            if (cfg.streamingChatEnabled && provider is com.phoneagent.app.llm.CloudApiProvider) {
+                val sys = "You are PhoneAgent AI turning a voice note into a clear, actionable Markdown summary + task checklist in $replyLang. " +
+                    "Do NOT output JSON.$memoryNote"
+                val enableStreamTts = cfg.streamingTtsEnabled && (cfg.voiceOutputEnabled || _isLiveMode.value)
+                val extractor = if (enableStreamTts) com.phoneagent.app.voice.StreamingSentenceExtractor() else null
+                var startedTts = false
+                val streamRes = provider.streamChatReply(
+                    systemPrompt = sys,
+                    userPrompt = prompt,
+                    onPartialText = { partial ->
+                        if (!stopRequested) {
+                            _streamingReply.value = partial
+                            if (extractor != null) {
+                                val sentences = extractor.feed(partial)
+                                if (sentences.isNotEmpty()) {
+                                    if (!startedTts) {
+                                        startedTts = true
+                                        voiceManager.beginStreamingSpeech(cfg.language)
+                                    }
+                                    sentences.forEach { voiceManager.enqueueStreamingSentence(it) }
+                                }
+                            }
+                        }
+                    }
+                )
+                val streamed = streamRes.getOrNull()?.trim().orEmpty()
+                if (streamed.isNotBlank()) {
+                    if (extractor != null && !stopRequested) {
+                        val tail = extractor.flushRemaining(streamed)
+                        if (!tail.isNullOrBlank()) {
+                            if (!startedTts) {
+                                startedTts = true
+                                voiceManager.beginStreamingSpeech(cfg.language)
+                            }
+                            voiceManager.enqueueStreamingSentence(tail)
+                        }
+                        if (startedTts) activeTurnUsedStreamingTts = true
+                    }
+                    _streamingReply.value = ""
+                    recordStep(_currentGoal.value, 1, "Voice note summarized", "chat", "SUCCESS")
+                    updateStatus(if (isUz) "Tayyor" else "Ready")
+                    return streamed
+                }
+                if (startedTts) voiceManager.stopSpeaking()
+                _streamingReply.value = ""
+            }
+
+            val jsonSys = """
+You are PhoneAgent AI turning a voice note into a crisp Markdown summary and task checklist in $replyLang.
+DO NOT perform any phone taps or actions.
+Return ONLY valid JSON: {"thought":"voice note summary","action":"chat","params":{},"requires_confirmation":false,"is_done":true,"message":"<your Markdown summary and tasks in $replyLang>"}$memoryNote
+""".trimIndent()
+            val rawRes = provider.generateNextAction(jsonSys, prompt, null)
+            val raw = rawRes.getOrElse { err ->
+                return if (isUz) "AI xatosi: ${err.message}" else "AI Error: ${err.message}"
+            }
+            val parsed = StrictActionParser.parseOrChatFallback(raw)
+            val answer = parsed.getOrNull()?.message?.trim().orEmpty().ifBlank { raw.trim() }
+            recordStep(_currentGoal.value, 1, "Voice note summarized", "chat", "SUCCESS")
             updateStatus(if (isUz) "Tayyor" else "Ready")
             return answer
         } finally {

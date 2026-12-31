@@ -6,6 +6,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.provider.Settings
 import android.speech.RecognizerIntent
@@ -178,6 +181,7 @@ fun ChatHomeScreen(
     val pendingConfirmation by vm.pendingConfirmation.collectAsState()
     val recentNotifications by vm.recentNotifications.collectAsState()
     val pendingMemorySuggestion by vm.pendingMemorySuggestion.collectAsState()
+    val offlinePromptQueue by vm.offlinePromptQueue.collectAsState()
 
     val isListening by vm.voiceManager.isListening.collectAsState()
     val isTranscribing by vm.voiceManager.isTranscribing.collectAsState()
@@ -193,6 +197,9 @@ fun ChatHomeScreen(
     var loadedDraftThreadId by remember { mutableStateOf(activeThreadId) }
     var micPermissionDeniedBanner by remember { mutableStateOf(false) }
     var pendingLiveStartAfterPermission by remember { mutableStateOf(false) }
+    var pendingVoiceNoteAfterPermission by remember { mutableStateOf(false) }
+    var isRecordingVoiceNote by remember { mutableStateOf(false) }
+    var isNetworkOnline by remember { mutableStateOf(true) }
     var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var showQuickPromptsSheet by remember { mutableStateOf(false) }
@@ -276,6 +283,42 @@ fun ChatHomeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Live network connectivity state for Smart Offline Retry Queue banner (v5.6)
+    DisposableEffect(context) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm == null) {
+            onDispose { }
+        } else {
+            val checkNow: () -> Boolean = {
+                runCatching {
+                    val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+                    caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                }.getOrDefault(true)
+            }
+            isNetworkOnline = checkNow()
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    isNetworkOnline = true
+                }
+                override fun onLost(network: Network) {
+                    isNetworkOnline = checkNow()
+                }
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    isNetworkOnline = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                }
+            }
+            val registered = runCatching {
+                cm.registerDefaultNetworkCallback(callback)
+                true
+            }.getOrDefault(false)
+            onDispose {
+                if (registered) {
+                    runCatching { cm.unregisterNetworkCallback(callback) }
+                }
+            }
+        }
+    }
+
     val listState = rememberLazyListState()
     val actionTrace = remember(trace) { trace.filter { it.action != "chat" } }
     val hasActionTrace = actionTrace.isNotEmpty()
@@ -303,7 +346,10 @@ fun ChatHomeScreen(
     }
 
     val handleRecognizedSpeech: (String) -> Unit = { recognized ->
-        if (settings.autoSendVoice) {
+        if (isRecordingVoiceNote) {
+            isRecordingVoiceNote = false
+            vm.submitVoiceNote(recognized)
+        } else if (settings.autoSendVoice) {
             input = ""
             dispatchGoal(recognized)
         } else {
@@ -321,11 +367,16 @@ fun ChatHomeScreen(
                 ?.trim()
             if (!text.isNullOrBlank()) {
                 handleRecognizedSpeech(text)
+            } else {
+                isRecordingVoiceNote = false
             }
+        } else {
+            isRecordingVoiceNote = false
         }
     }
 
     val startVoiceCapture: () -> Unit = {
+        isRecordingVoiceNote = false
         HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
         vm.voiceManager.toggleListening(
             langCode = settings.language,
@@ -337,20 +388,48 @@ fun ChatHomeScreen(
         )
     }
 
+    val startVoiceNoteCapture: () -> Unit = {
+        if (!isRunning) {
+            HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+            isRecordingVoiceNote = true
+            vm.voiceManager.startListening(
+                langCode = settings.language,
+                onResult = { text ->
+                    isRecordingVoiceNote = false
+                    vm.submitVoiceNote(text)
+                },
+                onError = {
+                    isRecordingVoiceNote = false
+                },
+                onUseFallbackIntent = { intent ->
+                    runCatching { speechFallbackLauncher.launch(intent) }
+                        .onFailure { isRecordingVoiceNote = false }
+                }
+            )
+        }
+    }
+
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
             micPermissionDeniedBanner = false
             vm.voiceManager.clearError()
-            if (pendingLiveStartAfterPermission) {
-                pendingLiveStartAfterPermission = false
-                vm.toggleLiveMode()
-            } else {
-                startVoiceCapture()
+            when {
+                pendingLiveStartAfterPermission -> {
+                    pendingLiveStartAfterPermission = false
+                    vm.toggleLiveMode()
+                }
+                pendingVoiceNoteAfterPermission -> {
+                    pendingVoiceNoteAfterPermission = false
+                    startVoiceNoteCapture()
+                }
+                else -> startVoiceCapture()
             }
         } else {
             pendingLiveStartAfterPermission = false
+            pendingVoiceNoteAfterPermission = false
+            isRecordingVoiceNote = false
             micPermissionDeniedBanner = true
         }
     }
@@ -901,7 +980,7 @@ fun ChatHomeScreen(
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
                     !activeThreadTitle.isNullOrBlank() && chatThreads.size > 1 -> "💬 $activeThreadTitle"
-                    else -> if (isUz) "v4.9 • 1-Bosishda Kirish & Kamera" else "v4.9 • Quick Entry & Camera"
+                    else -> if (isUz) "v5.6 • Ovozli Eslatma & Oflayn Navbat" else "v5.6 • Voice Notes & Offline Queue"
                 }
                 Text(
                     text = subtitle,
@@ -1140,6 +1219,26 @@ fun ChatHomeScreen(
                     )
                 },
                 modifier = Modifier.testTag("daily_briefing_chip")
+            )
+
+            // 1-tap Quick Voice Note → Summary + Action Items chip ("🎙 Eslatma") (v5.6)
+            AssistChip(
+                onClick = {
+                    if (vm.voiceManager.hasMicPermission()) {
+                        startVoiceNoteCapture()
+                    } else {
+                        pendingVoiceNoteAfterPermission = true
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                enabled = !isRunning && !isListening && !isTranscribing,
+                label = {
+                    Text(
+                        text = if (isUz) "🎙 Eslatma" else "🎙 Voice Note",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                },
+                modifier = Modifier.testTag("voice_note_chip")
             )
 
             // 1-tap Export Chat chip when conversation has messages (v4.5)
@@ -1527,9 +1626,16 @@ fun ChatHomeScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = when {
-                                isTranscribing -> if (isUz) "Cloud AI ovozni matnga aylantirmoqda..." else "Cloud AI transcribing audio..."
-                                else -> if (isUz) "Tinglanmoqda (${settings.language.uppercase()})... Gapiring"
-                                else "Listening (${settings.language.uppercase()})... Speak now"
+                                isTranscribing && isRecordingVoiceNote ->
+                                    if (isUz) "🎙 Ovozli eslatma matnga aylantirilmoqda..." else "🎙 Transcribing voice note..."
+                                isTranscribing ->
+                                    if (isUz) "Cloud AI ovozni matnga aylantirmoqda..." else "Cloud AI transcribing audio..."
+                                isRecordingVoiceNote ->
+                                    if (isUz) "🎙 Ovozli eslatma (${settings.language.uppercase()})... Gapiring"
+                                    else "🎙 Voice Note (${settings.language.uppercase()})... Speak now"
+                                else ->
+                                    if (isUz) "Tinglanmoqda (${settings.language.uppercase()})... Gapiring"
+                                    else "Listening (${settings.language.uppercase()})... Speak now"
                             },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
@@ -1541,7 +1647,10 @@ fun ChatHomeScreen(
                             }
                         }
                         IconButton(
-                            onClick = { vm.voiceManager.cancelListening() },
+                            onClick = {
+                                isRecordingVoiceNote = false
+                                vm.voiceManager.cancelListening()
+                            },
                             modifier = Modifier.size(28.dp)
                         ) {
                             Icon(Icons.Default.Close, contentDescription = "Cancel", modifier = Modifier.size(18.dp))
@@ -1571,6 +1680,71 @@ fun ChatHomeScreen(
                             text = "\"$partialSpeech\"",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+
+        // Smart Offline Retry Queue Banner (v5.6)
+        if (offlinePromptQueue.isNotEmpty() && !isRunning) {
+            val nextQueued = offlinePromptQueue.first()
+            Surface(
+                color = if (isNetworkOnline) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .testTag("offline_queue_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = if (isNetworkOnline) {
+                                if (isUz) "🌐 Aloqa qaytdi • Oflayn navbat (${offlinePromptQueue.size})"
+                                else "🌐 Back online • Offline queue (${offlinePromptQueue.size})"
+                            } else {
+                                if (isUz) "📡 Oflayn navbat (${offlinePromptQueue.size} ta kutilmoqda)"
+                                else "📡 Offline queue (${offlinePromptQueue.size} pending)"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isNetworkOnline) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            text = nextQueued.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isNetworkOnline) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    TextButton(
+                        onClick = {
+                            HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                            vm.retryOfflinePrompt(nextQueued)
+                        },
+                        modifier = Modifier.testTag("offline_queue_retry_button")
+                    ) {
+                        Text(if (isUz) "Yuborish" else "Retry")
+                    }
+                    IconButton(
+                        onClick = { vm.dismissOfflinePrompt(nextQueued.id) },
+                        modifier = Modifier
+                            .size(26.dp)
+                            .testTag("offline_queue_dismiss_button")
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = if (isUz) "O'chirish" else "Dismiss",
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }

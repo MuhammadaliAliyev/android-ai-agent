@@ -15,8 +15,8 @@ android {
         applicationId = "com.phoneagent.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 28
-        versionName = "5.5.0"
+        versionCode = 29
+        versionName = "5.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         val includeAllAbis = providers.gradleProperty("includeAllAbis").orNull?.toBoolean() == true

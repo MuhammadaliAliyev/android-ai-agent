@@ -51,6 +51,7 @@ class MainViewModel @Inject constructor(
     val settings: StateFlow<AgentSettings> = settingsRepo.settings
     val usageStats: StateFlow<ApiUsageStats> = settingsRepo.usageStats
     val threadUsageStats: StateFlow<Map<Long, ApiUsageStats>> = settingsRepo.threadUsageStats
+    val offlinePromptQueue: StateFlow<List<com.phoneagent.app.data.PendingOfflinePrompt>> = settingsRepo.offlinePromptQueue
     val onboardingCompleted: StateFlow<Boolean> = settingsRepo.onboardingCompleted
     val chatThreads: StateFlow<List<com.phoneagent.app.data.ChatThread>> = settingsRepo.chatThreads
     val activeThreadId: StateFlow<Long> = settingsRepo.activeThreadId
@@ -163,6 +164,34 @@ class MainViewModel @Inject constructor(
     fun startDailyBriefing() {
         if (isRunning.value) return
         orchestrator.startDailyBriefing()
+    }
+
+    fun submitVoiceNote(transcript: String) {
+        if (isRunning.value || transcript.isBlank()) return
+        orchestrator.startVoiceNoteSummary(transcript)
+    }
+
+    fun retryOfflinePrompt(item: com.phoneagent.app.data.PendingOfflinePrompt) {
+        if (isRunning.value) return
+        settingsRepo.removeOfflinePrompt(item.id)
+        if (settingsRepo.activeThreadId.value != item.threadId) {
+            settingsRepo.selectThread(item.threadId)
+        }
+        val voicePrefixes = listOf("🎙 Ovozli eslatma:\n", "🎙 Voice Note:\n")
+        val matchedPrefix = voicePrefixes.firstOrNull { item.text.startsWith(it) }
+        if (matchedPrefix != null) {
+            orchestrator.startVoiceNoteSummary(item.text.removePrefix(matchedPrefix).trim())
+        } else {
+            orchestrator.startTask(item.text)
+        }
+    }
+
+    fun dismissOfflinePrompt(id: Long) {
+        settingsRepo.removeOfflinePrompt(id)
+    }
+
+    fun clearOfflineQueue() {
+        settingsRepo.clearOfflinePromptQueue()
     }
 
     fun toggleMessageBookmark(messageId: Long, currentlyBookmarked: Boolean) {
@@ -432,7 +461,7 @@ class MainViewModel @Inject constructor(
     val apkInstallState: StateFlow<com.phoneagent.app.system.ApkInstallState> =
         com.phoneagent.app.system.InAppApkInstaller.state
 
-    fun checkForAppUpdate(currentVersion: String = "5.5.0") {
+    fun checkForAppUpdate(currentVersion: String = "5.6.0") {
         if (_isCheckingUpdate.value) return
         viewModelScope.launch {
             _isCheckingUpdate.value = true

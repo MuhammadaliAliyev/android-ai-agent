@@ -46,6 +46,14 @@ data class UserMemoryFact(
 )
 
 @Serializable
+data class PendingOfflinePrompt(
+    val id: Long,
+    val threadId: Long,
+    val text: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Serializable
 data class ApiUsageStats(
     val totalRequests: Long = 0L,
     val promptTokens: Long = 0L,
@@ -179,6 +187,9 @@ class SettingsRepository(
 
     private val _threadDrafts = MutableStateFlow(loadThreadDrafts())
     val threadDrafts: StateFlow<Map<Long, String>> = _threadDrafts
+
+    private val _offlinePromptQueue = MutableStateFlow(loadOfflinePromptQueue())
+    val offlinePromptQueue: StateFlow<List<PendingOfflinePrompt>> = _offlinePromptQueue
 
     private val _chatThreads = MutableStateFlow(loadChatThreads())
     val chatThreads: StateFlow<List<ChatThread>> = _chatThreads
@@ -329,6 +340,51 @@ class SettingsRepository(
         if (_threadDrafts.value.containsKey(threadId)) {
             persistThreadDrafts(_threadDrafts.value - threadId)
         }
+        if (_offlinePromptQueue.value.any { it.threadId == threadId }) {
+            persistOfflinePromptQueue(_offlinePromptQueue.value.filterNot { it.threadId == threadId })
+        }
+    }
+
+    private fun loadOfflinePromptQueue(): List<PendingOfflinePrompt> {
+        val raw = prefs.getString("offline_prompt_queue", null)
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            json.decodeFromString<List<PendingOfflinePrompt>>(raw)
+                .filter { it.text.isNotBlank() }
+                .take(15)
+        }.getOrDefault(emptyList())
+    }
+
+    private fun persistOfflinePromptQueue(list: List<PendingOfflinePrompt>) {
+        val bounded = list.filter { it.text.isNotBlank() }.takeLast(15)
+        prefs.edit().putString("offline_prompt_queue", json.encodeToString(bounded)).apply()
+        _offlinePromptQueue.value = bounded
+    }
+
+    fun enqueueOfflinePrompt(threadId: Long, text: String): PendingOfflinePrompt? {
+        val clean = text.trim().take(2000)
+        if (clean.isEmpty()) return null
+        // Deduplicate identical consecutive queued prompt in the same thread
+        if (_offlinePromptQueue.value.any { it.threadId == threadId && it.text.equals(clean, ignoreCase = true) }) {
+            return _offlinePromptQueue.value.first { it.threadId == threadId && it.text.equals(clean, ignoreCase = true) }
+        }
+        val nextId = (_offlinePromptQueue.value.maxOfOrNull { it.id } ?: 0L) + 1L
+        val item = PendingOfflinePrompt(
+            id = nextId,
+            threadId = threadId,
+            text = clean,
+            createdAt = System.currentTimeMillis()
+        )
+        persistOfflinePromptQueue(_offlinePromptQueue.value + item)
+        return item
+    }
+
+    fun removeOfflinePrompt(id: Long) {
+        persistOfflinePromptQueue(_offlinePromptQueue.value.filterNot { it.id == id })
+    }
+
+    fun clearOfflinePromptQueue() {
+        persistOfflinePromptQueue(emptyList())
     }
 
     private fun loadThreadDrafts(): Map<Long, String> {
