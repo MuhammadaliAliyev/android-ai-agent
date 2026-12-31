@@ -1330,9 +1330,21 @@ fun SettingsScreen(vm: MainViewModel) {
                     fontWeight = FontWeight.Medium
                 )
 
+                SettingSwitchRow(
+                    title = if (isUz) "⚡ Aqlli javob keshi (0 ms / 0 token)" else "⚡ Smart Response Cache (0 ms / 0 token)",
+                    subtitle = if (isUz) "Takroriy oddiy savol va tarjimalarga keshdan bir zumda javob beradi (jonli narx/ob-havo keshlanmaydi)"
+                    else "Answer repeated simple questions & translations instantly from cache (live queries bypassed)",
+                    checked = settings.responseCacheEnabled,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(responseCacheEnabled = checked) }
+                    },
+                    switchTag = "response_cache_switch"
+                )
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(
                         onClick = {
+                            vm.clearResponseCache()
                             val freed = StorageHygieneManager.clearAllCaches(context)
                             storageSummary = StorageHygieneManager.inspectStorage(context)
                             cleanupFeedback = if (isUz) {
@@ -1550,7 +1562,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { vm.checkForAppUpdate("5.8.0") },
+                        onClick = { vm.checkForAppUpdate("5.9.0") },
                         enabled = !isCheckingUpdate,
                         modifier = Modifier
                             .weight(1f)
@@ -1703,7 +1715,7 @@ fun SettingsScreen(vm: MainViewModel) {
         }
 
         Text(
-            text = "PhoneAgent AI v5.8.0",
+            text = "PhoneAgent AI v5.9.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)

@@ -3,7 +3,9 @@ package com.phoneagent.app.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -172,5 +174,103 @@ object AttachmentProcessor {
             }
         }
         return uri.lastPathSegment?.substringAfterLast('/')?.take(48) ?: "attachment"
+    }
+
+    const val MAX_BATCH_ATTACHMENTS = 3
+
+    /**
+     * Combines 1..3 user attachments (images, PDFs, or text files) into a single
+     * multimodal payload (v5.9). Multiple images are stitched side-by-side with
+     * `#1`, `#2`, `#3` banners so any Vision LLM can compare them in one request.
+     */
+    fun combineAttachments(attachments: List<ChatAttachment>): ChatAttachment? {
+        val bounded = attachments.take(MAX_BATCH_ATTACHMENTS)
+        if (bounded.isEmpty()) return null
+        if (bounded.size == 1) return bounded.first()
+
+        val imageItems = bounded.filter { !it.imageBase64Jpeg.isNullOrBlank() }
+        val compositeImage = when (imageItems.size) {
+            0 -> null
+            1 -> imageItems.first().imageBase64Jpeg
+            else -> stitchBase64Images(imageItems) ?: imageItems.first().imageBase64Jpeg
+        }
+
+        val combinedText = buildString {
+            val textItems = bounded.filter { !it.extractedText.isNullOrBlank() }
+            if (imageItems.size > 1) {
+                appendLine("Composite image contains ${imageItems.size} side-by-side panels:")
+                imageItems.forEachIndexed { idx, att ->
+                    appendLine("- Panel #${idx + 1}: ${att.displayName}${att.pageInfo?.let { " ($it)" }.orEmpty()}")
+                }
+                if (textItems.isNotEmpty()) appendLine()
+            }
+            textItems.forEachIndexed { idx, att ->
+                appendLine("--- [${idx + 1}] ${att.displayName} ---")
+                appendLine(att.extractedText?.trim().orEmpty())
+                if (idx < textItems.lastIndex) appendLine()
+            }
+        }.trim().take(MAX_TEXT_CHARS).ifBlank { null }
+
+        val joinedNames = bounded.joinToString(", ") { it.displayName }.take(80)
+        val primaryKind = if (compositeImage != null) AttachmentKind.IMAGE else AttachmentKind.TEXT
+        return ChatAttachment(
+            displayName = "${bounded.size} files: $joinedNames",
+            mimeType = if (compositeImage != null) "image/jpeg" else "text/plain",
+            kind = primaryKind,
+            imageBase64Jpeg = compositeImage,
+            extractedText = combinedText,
+            pageInfo = "${bounded.size} items"
+        )
+    }
+
+    private fun stitchBase64Images(items: List<ChatAttachment>): String? {
+        val decoded = mutableListOf<Pair<String, Bitmap>>()
+        return try {
+            for (item in items) {
+                val b64 = item.imageBase64Jpeg ?: continue
+                val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: continue
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+                decoded.add(item.displayName to bmp)
+            }
+            if (decoded.isEmpty()) return null
+            if (decoded.size == 1) return encodeBitmapToBase64Jpeg(decoded.first().second)
+
+            val targetH = decoded.maxOf { it.second.height }.coerceIn(240, 900)
+            val headerH = 44
+            val gap = 12
+            val scaledList = decoded.map { (name, bmp) ->
+                val ratio = targetH.toFloat() / bmp.height.coerceAtLeast(1).toFloat()
+                val w = (bmp.width * ratio).roundToInt().coerceIn(120, 760)
+                name to Bitmap.createScaledBitmap(bmp, w, targetH, true)
+            }
+            val totalW = scaledList.sumOf { it.second.width } + gap * (scaledList.size - 1)
+            val totalH = targetH + headerH
+            val outBmp = Bitmap.createBitmap(totalW.coerceAtLeast(1), totalH.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            outBmp.eraseColor(Color.rgb(241, 245, 249))
+            val canvas = Canvas(outBmp)
+            val headerPaint = Paint().apply { color = Color.rgb(30, 41, 59) }
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 24f
+                isFakeBoldText = true
+            }
+            var x = 0
+            scaledList.forEachIndexed { idx, (name, bmp) ->
+                canvas.drawRect(x.toFloat(), 0f, (x + bmp.width).toFloat(), headerH.toFloat(), headerPaint)
+                canvas.drawText("#${idx + 1} ${name.take(20)}", x + 10f, 30f, textPaint)
+                canvas.drawBitmap(bmp, x.toFloat(), headerH.toFloat(), null)
+                x += bmp.width + gap
+                bmp.recycle()
+            }
+            try {
+                encodeBitmapToBase64Jpeg(outBmp, maxDimensionPx = 1600, quality = 80)
+            } finally {
+                outBmp.recycle()
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            decoded.forEach { runCatching { it.second.recycle() } }
+        }
     }
 }

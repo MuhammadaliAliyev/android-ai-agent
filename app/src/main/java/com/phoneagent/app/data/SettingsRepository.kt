@@ -142,6 +142,7 @@ data class AgentSettings(
     val chatFontScale: ChatFontScale = ChatFontScale.NORMAL,
     val tokenBudgetLimit: Long = 0L,
     val smartClipboardEnabled: Boolean = true,
+    val responseCacheEnabled: Boolean = true,
     val shakeToAskEnabled: Boolean = false,
     val floatingBubbleEnabled: Boolean = true,
     val bubbleOnlyDuringTasks: Boolean = true,
@@ -739,6 +740,7 @@ class SettingsRepository(
             }.getOrDefault(ChatFontScale.NORMAL),
             tokenBudgetLimit = prefs.getLong("token_budget_limit", 0L),
             smartClipboardEnabled = prefs.getBoolean("smart_clipboard_enabled", true),
+            responseCacheEnabled = prefs.getBoolean("response_cache_enabled", true),
             shakeToAskEnabled = prefs.getBoolean("shake_to_ask", false),
             floatingBubbleEnabled = prefs.getBoolean("floating_bubble", true),
             bubbleOnlyDuringTasks = prefs.getBoolean("bubble_only_during_tasks", true),
@@ -792,6 +794,7 @@ class SettingsRepository(
             .putString("chat_font_scale", updated.chatFontScale.name)
             .putLong("token_budget_limit", updated.tokenBudgetLimit)
             .putBoolean("smart_clipboard_enabled", updated.smartClipboardEnabled)
+            .putBoolean("response_cache_enabled", updated.responseCacheEnabled)
             .putBoolean("shake_to_ask", updated.shakeToAskEnabled)
             .putBoolean("floating_bubble", updated.floatingBubbleEnabled)
             .putBoolean("bubble_only_during_tasks", updated.bubbleOnlyDuringTasks)

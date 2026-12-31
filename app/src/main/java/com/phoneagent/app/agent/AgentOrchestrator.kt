@@ -325,6 +325,7 @@ Safety Rule:
     fun startTask(
         userGoal: String,
         attachment: com.phoneagent.app.data.ChatAttachment? = null,
+        bypassCache: Boolean = false,
         onStarted: (() -> Unit)? = null
     ) {
         val cleanGoal = userGoal.trim()
@@ -359,7 +360,7 @@ Safety Rule:
             _lastResult.value = runningLabel
 
             val startedAtMs = System.currentTimeMillis()
-            val result = runTask(effectiveGoal, priorContext, attachment)
+            val result = runTask(effectiveGoal, priorContext, attachment, bypassCache)
             val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
             _lastResult.value = result
             val isErr = result.startsWith("AI Error") || result.startsWith("AI xatosi")
@@ -998,7 +999,7 @@ Return ONLY valid JSON: {"thought":"voice note summary","action":"chat","params"
         if (promptText.isBlank()) return
         orchestratorScope.launch {
             chatMessageDao.deleteFromMessage(threadId, userMsgId)
-            startTask(promptText)
+            startTask(promptText, bypassCache = true)
         }
     }
 
@@ -1037,7 +1038,8 @@ Return ONLY valid JSON: {"thought":"voice note summary","action":"chat","params"
     suspend fun runTask(
         userGoal: String,
         priorConversation: List<ChatMessageEntity> = emptyList(),
-        attachment: com.phoneagent.app.data.ChatAttachment? = null
+        attachment: com.phoneagent.app.data.ChatAttachment? = null,
+        bypassCache: Boolean = false
     ): String {
         val cfg = settingsRepo.settings.value
         val isUz = cfg.language == "uz"
@@ -1064,6 +1066,26 @@ Return ONLY valid JSON: {"thought":"voice note summary","action":"chat","params"
         val conversationSummary = com.phoneagent.app.voice.SmartContextCompressor.buildCompactHistory(
             messages = priorConversation
         )
+        val activePersona = settingsRepo.chatThreads.value
+            .firstOrNull { it.id == settingsRepo.activeThreadId.value }
+            ?.customPersona.orEmpty()
+        val cacheKey: String? = if (
+            attachment == null &&
+            cfg.responseCacheEnabled &&
+            com.phoneagent.app.data.PromptResponseCache.isCacheablePrompt(
+                prompt = userGoal,
+                hasPriorContext = priorConversation.isNotEmpty()
+            )
+        ) {
+            com.phoneagent.app.data.PromptResponseCache.buildKey(
+                prompt = userGoal,
+                language = cfg.language,
+                tone = cfg.assistantTone.name,
+                persona = activePersona
+            )
+        } else {
+            null
+        }
 
         try {
             // v5.3: 0-ms, 0-token Local Fast-Path for unambiguous quick device commands & offline calculator
@@ -1080,6 +1102,16 @@ Return ONLY valid JSON: {"thought":"voice note summary","action":"chat","params"
                         updateStatus(if (isUz) "Tayyor" else "Ready")
                         return outcome.message
                     }
+                }
+            }
+
+            // v5.9: 0-ms, 0-token Smart Response Cache for repeated standalone questions/translations
+            if (cacheKey != null && !bypassCache) {
+                val cached = com.phoneagent.app.data.PromptResponseCache.get(cacheKey)
+                if (!cached.isNullOrBlank()) {
+                    recordStep(userGoal, 1, "Smart response cache hit (0 token)", "chat", "SUCCESS")
+                    updateStatus(if (isUz) "Tayyor ⚡" else "Ready ⚡")
+                    return cached
                 }
             }
 
@@ -1189,6 +1221,9 @@ Return ONLY valid JSON: {"thought":"attachment analysis","action":"chat","params
                             }
                         }
                         _streamingReply.value = ""
+                        if (cacheKey != null) {
+                            com.phoneagent.app.data.PromptResponseCache.put(cacheKey, streamedText)
+                        }
                         recordStep(userGoal, 1, "Streaming conversational reply", "chat", "SUCCESS")
                         updateStatus(if (isUz) "Tayyor" else "Ready")
                         return streamedText
@@ -1394,6 +1429,9 @@ Return ONLY valid JSON: {"thought":"attachment analysis","action":"chat","params
                             goal = userGoal,
                             steps = recordedSteps.toList()
                         )
+                    }
+                    if (logAction == "chat" && step == 1 && recordedSteps.isEmpty() && cacheKey != null) {
+                        com.phoneagent.app.data.PromptResponseCache.put(cacheKey, doneText)
                     }
                     recordStep(userGoal, step, decision.thought.ifBlank { doneText.take(120) }, logAction, "OK", usedVisionThisStep)
                     updateStatus(if (isUz) "Tayyor ✓" else "Done ✓")

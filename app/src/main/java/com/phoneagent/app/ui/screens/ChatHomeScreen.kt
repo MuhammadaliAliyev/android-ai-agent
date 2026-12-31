@@ -174,6 +174,7 @@ fun ChatHomeScreen(
     val threadUsageStats by vm.threadUsageStats.collectAsState()
     val userMemories by vm.userMemories.collectAsState()
     val pendingAttachment by vm.pendingAttachment.collectAsState()
+    val pendingAttachments by vm.pendingAttachments.collectAsState()
     val isLoadingAttachment by vm.isLoadingAttachment.collectAsState()
     val attachmentError by vm.attachmentError.collectAsState()
     val sharedInputText by vm.sharedInputText.collectAsState()
@@ -250,10 +251,10 @@ fun ChatHomeScreen(
     }
 
     val attachmentPickerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            vm.attachFromUri(context, uri)
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            vm.attachFromUris(context, uris)
         }
     }
 
@@ -1088,7 +1089,7 @@ fun ChatHomeScreen(
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
                     !activeThreadTitle.isNullOrBlank() && chatThreads.size > 1 -> "💬 $activeThreadTitle"
-                    else -> if (isUz) "v5.8 • Vazifalar, Iqtibos & Bufer" else "v5.8 • Tasks, Quote & Clipboard"
+                    else -> if (isUz) "v5.9 • Ko'p Fayl, CSV & 0-ms Kesh" else "v5.9 • Multi-File, CSV & 0-ms Cache"
                 }
                 Text(
                     text = subtitle,
@@ -2261,8 +2262,10 @@ fun ChatHomeScreen(
             }
         }
 
-        // Pending Attachment / Loading / Error Strip (v4.3)
-        if (isLoadingAttachment || pendingAttachment != null || attachmentError != null) {
+        // Pending Multi-Attachment (up to 3 files) / Loading / Error Strip (v4.3 -> v5.9)
+        if (isLoadingAttachment || pendingAttachments.isNotEmpty() || pendingAttachment != null || attachmentError != null) {
+            val activeList = if (pendingAttachments.isNotEmpty()) pendingAttachments
+            else listOfNotNull(pendingAttachment)
             Surface(
                 color = if (attachmentError != null) MaterialTheme.colorScheme.errorContainer
                 else MaterialTheme.colorScheme.secondaryContainer,
@@ -2270,51 +2273,86 @@ fun ChatHomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 6.dp)
+                    .testTag("pending_attachments_strip")
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                     if (isLoadingAttachment) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (isUz) "Fayl tayyorlanmoqda..." else "Preparing attachment...",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f)
-                        )
-                    } else if (attachmentError != null) {
-                        Text(
-                            text = "✕ $attachmentError",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(onClick = { vm.clearAttachment() }, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
-                        }
-                    } else {
-                        pendingAttachment?.let { att ->
-                            val icon = when (att.kind) {
-                                com.phoneagent.app.data.AttachmentKind.IMAGE -> "🖼"
-                                com.phoneagent.app.data.AttachmentKind.PDF -> "📄"
-                                com.phoneagent.app.data.AttachmentKind.TEXT -> "📝"
-                            }
-                            val extra = att.pageInfo?.let { " ($it)" }.orEmpty()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "$icon ${att.displayName}$extra",
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                text = if (isUz) "Fayl tayyorlanmoqda..." else "Preparing attachment...",
+                                style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f)
                             )
+                        }
+                    } else if (attachmentError != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "✕ $attachmentError",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = { vm.clearAttachment() }, modifier = Modifier.size(24.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    } else if (activeList.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${activeList.size}/${com.phoneagent.app.data.AttachmentProcessor.MAX_BATCH_ATTACHMENTS}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                activeList.forEachIndexed { idx, att ->
+                                    val icon = when (att.kind) {
+                                        com.phoneagent.app.data.AttachmentKind.IMAGE -> "🖼"
+                                        com.phoneagent.app.data.AttachmentKind.PDF -> "📄"
+                                        com.phoneagent.app.data.AttachmentKind.TEXT -> "📝"
+                                    }
+                                    InputChip(
+                                        selected = true,
+                                        onClick = { vm.removeAttachmentAt(idx) },
+                                        label = {
+                                            Text(
+                                                text = "$icon ${att.displayName.take(18)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = "Remove",
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .height(28.dp)
+                                            .testTag("attachment_chip_$idx")
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = { vm.clearAttachment() },
                                 modifier = Modifier
                                     .size(24.dp)
                                     .testTag("clear_attachment_button")
                             ) {
-                                Icon(Icons.Default.Close, contentDescription = "Remove attachment", modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Close, contentDescription = "Remove all attachments", modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -2349,7 +2387,7 @@ fun ChatHomeScreen(
                     )
                 }
 
-                // Attach Camera Photo / Gallery / PDF / Text Document menu (v4.9)
+                // Attach Camera Photo / Gallery / PDF / Text Document menu (v4.9 -> v5.9 up to 3 files)
                 Box {
                     IconButton(
                         onClick = { showAttachMenu = true },
@@ -2360,7 +2398,7 @@ fun ChatHomeScreen(
                         Icon(
                             Icons.Default.AttachFile,
                             contentDescription = if (isUz) "Kamera, rasm yoki hujjat" else "Camera, image, or file",
-                            tint = if (pendingAttachment != null) MaterialTheme.colorScheme.primary
+                            tint = if (pendingAttachments.isNotEmpty() || pendingAttachment != null) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(19.dp)
                         )
@@ -2391,7 +2429,7 @@ fun ChatHomeScreen(
                         )
                         androidx.compose.material3.DropdownMenuItem(
                             text = {
-                                Text(if (isUz) "📁 Fayl / Galereya (Rasm, PDF)" else "📁 File / Gallery (Image, PDF)")
+                                Text(if (isUz) "📁 Fayl / Galereya (3 tagacha: Rasm, PDF)" else "📁 Files / Gallery (up to 3: Image, PDF)")
                             },
                             onClick = {
                                 showAttachMenu = false

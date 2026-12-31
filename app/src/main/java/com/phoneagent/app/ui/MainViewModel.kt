@@ -99,6 +99,9 @@ class MainViewModel @Inject constructor(
     private val _modelsFetchStatus = MutableStateFlow<String?>(null)
     val modelsFetchStatus: StateFlow<String?> = _modelsFetchStatus
 
+    private val _pendingAttachments = MutableStateFlow<List<com.phoneagent.app.data.ChatAttachment>>(emptyList())
+    val pendingAttachments: StateFlow<List<com.phoneagent.app.data.ChatAttachment>> = _pendingAttachments
+
     private val _pendingAttachment = MutableStateFlow<com.phoneagent.app.data.ChatAttachment?>(null)
     val pendingAttachment: StateFlow<com.phoneagent.app.data.ChatAttachment?> = _pendingAttachment
 
@@ -132,8 +135,10 @@ class MainViewModel @Inject constructor(
     }
 
     fun submitGoal(goal: String) {
-        val attachment = _pendingAttachment.value
-        if ((goal.isBlank() && attachment == null) || isRunning.value) return
+        val combinedAttachment = com.phoneagent.app.data.AttachmentProcessor.combineAttachments(_pendingAttachments.value)
+            ?: _pendingAttachment.value
+        if ((goal.isBlank() && combinedAttachment == null) || isRunning.value) return
+        _pendingAttachments.value = emptyList()
         _pendingAttachment.value = null
         _attachmentError.value = null
         val candidate = com.phoneagent.app.data.SmartAssistantHelpers.detectMemoryCandidate(
@@ -143,7 +148,7 @@ class MainViewModel @Inject constructor(
         if (candidate != null) {
             _pendingMemorySuggestion.value = candidate
         }
-        orchestrator.startTask(goal, attachment = attachment)
+        orchestrator.startTask(goal, attachment = combinedAttachment)
     }
 
     fun acceptMemorySuggestion(): Boolean {
@@ -230,25 +235,63 @@ class MainViewModel @Inject constructor(
     }
 
     fun attachFromUri(context: android.content.Context, uri: android.net.Uri) {
+        attachFromUris(context, listOf(uri))
+    }
+
+    fun attachFromUris(context: android.content.Context, uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
         viewModelScope.launch {
             _isLoadingAttachment.value = true
             _attachmentError.value = null
-            val res = com.phoneagent.app.data.AttachmentProcessor.loadFromUri(
-                context = context,
-                uri = uri,
-                redactSensitiveData = settings.value.redactSensitiveData
-            )
-            res.fold(
-                onSuccess = { _pendingAttachment.value = it },
-                onFailure = { err -> _attachmentError.value = err.message ?: "Could not load attachment" }
-            )
+            val current = _pendingAttachments.value.toMutableList()
+            val maxItems = com.phoneagent.app.data.AttachmentProcessor.MAX_BATCH_ATTACHMENTS
+            var firstErr: String? = null
+            for (uri in uris) {
+                if (current.size >= maxItems) {
+                    firstErr = if (settings.value.language == "uz") {
+                        "Maksimal $maxItems ta fayl biriktirish mumkin"
+                    } else {
+                        "You can attach up to $maxItems files at once"
+                    }
+                    break
+                }
+                val res = com.phoneagent.app.data.AttachmentProcessor.loadFromUri(
+                    context = context,
+                    uri = uri,
+                    redactSensitiveData = settings.value.redactSensitiveData
+                )
+                res.fold(
+                    onSuccess = { current.add(it) },
+                    onFailure = { err ->
+                        if (firstErr == null) firstErr = err.message ?: "Could not load attachment"
+                    }
+                )
+            }
+            _pendingAttachments.value = current.toList()
+            _pendingAttachment.value = current.firstOrNull()
+            _attachmentError.value = firstErr
             _isLoadingAttachment.value = false
         }
     }
 
+    fun removeAttachmentAt(index: Int) {
+        val current = _pendingAttachments.value.toMutableList()
+        if (index in current.indices) {
+            current.removeAt(index)
+            _pendingAttachments.value = current.toList()
+            _pendingAttachment.value = current.firstOrNull()
+            _attachmentError.value = null
+        }
+    }
+
     fun clearAttachment() {
+        _pendingAttachments.value = emptyList()
         _pendingAttachment.value = null
         _attachmentError.value = null
+    }
+
+    fun clearResponseCache() {
+        com.phoneagent.app.data.PromptResponseCache.clear()
     }
 
     fun receiveSharedText(text: String) {
@@ -492,7 +535,7 @@ class MainViewModel @Inject constructor(
     val apkInstallState: StateFlow<com.phoneagent.app.system.ApkInstallState> =
         com.phoneagent.app.system.InAppApkInstaller.state
 
-    fun checkForAppUpdate(currentVersion: String = "5.8.0") {
+    fun checkForAppUpdate(currentVersion: String = "5.9.0") {
         if (_isCheckingUpdate.value) return
         viewModelScope.launch {
             _isCheckingUpdate.value = true

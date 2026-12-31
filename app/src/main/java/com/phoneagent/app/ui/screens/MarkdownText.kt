@@ -262,6 +262,27 @@ object MarkdownParser {
             }
         }
     }
+
+    /**
+     * Converts a parsed Markdown table into RFC 4180 CSV text for 1-tap copy/paste into Sheets/Excel (v5.9).
+     */
+    fun tableToCsv(table: MarkdownBlock.Table): String {
+        fun escapeCsvCell(raw: String): String {
+            val clean = raw.trim()
+            return if (clean.contains(',') || clean.contains('"') || clean.contains('\n') || clean.contains('\r')) {
+                "\"${clean.replace("\"", "\"\"")}\""
+            } else {
+                clean
+            }
+        }
+        return buildString {
+            append(table.headers.joinToString(",") { escapeCsvCell(it) })
+            for (row in table.rows) {
+                append('\n')
+                append(row.joinToString(",") { escapeCsvCell(it) })
+            }
+        }
+    }
 }
 
 private fun androidx.compose.ui.text.TextStyle.scaledBy(factor: Float): androidx.compose.ui.text.TextStyle {
@@ -367,53 +388,106 @@ internal fun MarkdownChatText(
 
                 is MarkdownBlock.Table -> {
                     val tableTextStyle = MaterialTheme.typography.bodySmall.scaledBy(fontScale)
+                    var copiedCsv by remember(block) { mutableStateOf(false) }
+                    LaunchedEffect(copiedCsv) {
+                        if (copiedCsv) {
+                            delay(1500)
+                            copiedCsv = false
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
                         border = BorderStroke(1.dp, textColor.copy(alpha = 0.16f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(
-                            modifier = Modifier.horizontalScroll(rememberScrollState())
-                        ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
-                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
-                                    .padding(vertical = 6.dp)
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                block.headers.forEach { header ->
-                                    Text(
-                                        text = MarkdownParser.parseInline(header, inlineCodeBg, linkColor),
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        style = tableTextStyle,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .widthIn(min = 84.dp, max = 180.dp)
-                                            .padding(horizontal = 10.dp)
-                                    )
+                                Text(
+                                    text = "📊 ${block.rows.size}×${block.headers.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = textColor.copy(alpha = 0.72f),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+                                    modifier = Modifier
+                                        .clickable {
+                                            copyToDeviceClipboard(context, MarkdownParser.tableToCsv(block))
+                                            copiedCsv = true
+                                        }
+                                        .testTag("copy_table_csv_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (copiedCsv) Icons.Default.Check else Icons.Default.ContentCopy,
+                                            contentDescription = "Copy CSV",
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = if (copiedCsv) "CSV ✓" else "CSV",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
                                 }
                             }
-                            HorizontalDivider(color = textColor.copy(alpha = 0.14f))
-                            block.rows.forEachIndexed { rowIdx, row ->
-                                val rowBg = if (rowIdx % 2 == 1) textColor.copy(alpha = 0.04f) else Color.Transparent
+                            HorizontalDivider(color = textColor.copy(alpha = 0.12f))
+                            Column(
+                                modifier = Modifier.horizontalScroll(rememberScrollState())
+                            ) {
                                 Row(
                                     modifier = Modifier
-                                        .background(rowBg)
+                                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
                                         .padding(vertical = 6.dp)
                                 ) {
-                                    row.forEach { cell ->
+                                    block.headers.forEach { header ->
                                         Text(
-                                            text = MarkdownParser.parseInline(cell, inlineCodeBg, linkColor),
-                                            color = textColor,
+                                            text = MarkdownParser.parseInline(header, inlineCodeBg, linkColor),
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
                                             style = tableTextStyle,
+                                            fontWeight = FontWeight.Bold,
                                             modifier = Modifier
                                                 .widthIn(min = 84.dp, max = 180.dp)
                                                 .padding(horizontal = 10.dp)
                                         )
                                     }
                                 }
-                                if (rowIdx < block.rows.lastIndex) {
-                                    HorizontalDivider(color = textColor.copy(alpha = 0.08f))
+                                HorizontalDivider(color = textColor.copy(alpha = 0.14f))
+                                block.rows.forEachIndexed { rowIdx, row ->
+                                    val rowBg = if (rowIdx % 2 == 1) textColor.copy(alpha = 0.04f) else Color.Transparent
+                                    Row(
+                                        modifier = Modifier
+                                            .background(rowBg)
+                                            .padding(vertical = 6.dp)
+                                    ) {
+                                        row.forEach { cell ->
+                                            Text(
+                                                text = MarkdownParser.parseInline(cell, inlineCodeBg, linkColor),
+                                                color = textColor,
+                                                style = tableTextStyle,
+                                                modifier = Modifier
+                                                    .widthIn(min = 84.dp, max = 180.dp)
+                                                    .padding(horizontal = 10.dp)
+                                            )
+                                        }
+                                    }
+                                    if (rowIdx < block.rows.lastIndex) {
+                                        HorizontalDivider(color = textColor.copy(alpha = 0.08f))
+                                    }
                                 }
                             }
                         }
@@ -438,28 +512,50 @@ internal fun MarkdownChatText(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = block.language.ifBlank { "code" },
-                                    color = Color(0xFF94A3B8),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = {
-                                        copyToDeviceClipboard(context, block.code)
-                                        copied = true
-                                    },
-                                    modifier = Modifier.size(22.dp)
+                                Surface(
+                                    color = Color(0xFF1E293B),
+                                    shape = RoundedCornerShape(6.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
-                                        contentDescription = "Copy code",
-                                        tint = Color(0xFFCBD5E1),
-                                        modifier = Modifier.size(14.dp)
+                                    Text(
+                                        text = block.language.ifBlank { "code" }.uppercase(),
+                                        color = Color(0xFF94A3B8),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                     )
                                 }
+                                Spacer(Modifier.weight(1f))
+                                Surface(
+                                    color = if (copied) Color(0xFF065F46) else Color(0xFF1E293B),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .clickable {
+                                            copyToDeviceClipboard(context, block.code)
+                                            copied = true
+                                        }
+                                        .testTag("copy_code_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                                            contentDescription = "Copy code",
+                                            tint = Color(0xFFE2E8F0),
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = if (copied) "✓" else "Copy",
+                                            color = Color(0xFFE2E8F0),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
                             }
-                            Spacer(Modifier.height(4.dp))
+                            Spacer(Modifier.height(6.dp))
                             Text(
                                 text = block.code,
                                 color = Color(0xFFE2E8F0),
