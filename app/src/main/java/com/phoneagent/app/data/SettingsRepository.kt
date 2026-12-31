@@ -130,6 +130,7 @@ data class AgentSettings(
     val localMaxTokens: Int = 1024,
     val safetyConfirmEnabled: Boolean = true,
     val biometricConfirmEnabled: Boolean = false,
+    val appLockEnabled: Boolean = false,
     val redactSensitiveData: Boolean = true,
     val protectBankingApps: Boolean = true,
     val protectedPackages: List<String> = SafetyGuardrail.DEFAULT_PROTECTED_PACKAGES.sorted(),
@@ -483,6 +484,34 @@ class SettingsRepository(
         persistSmartTasks(_smartTasks.value.filterNot { it.isDone })
     }
 
+    fun restoreSmartTasks(tasks: List<SmartTaskItem>): Int {
+        if (tasks.isEmpty()) return 0
+        val current = _smartTasks.value.toMutableList()
+        var nextId = (current.maxOfOrNull { it.id } ?: 0L) + 1L
+        var added = 0
+        for (incoming in tasks) {
+            val clean = incoming.title.trim().take(240)
+            if (clean.isEmpty()) continue
+            val exists = current.any { it.title.equals(clean, ignoreCase = true) }
+            if (!exists) {
+                current.add(
+                    SmartTaskItem(
+                        id = nextId++,
+                        title = clean,
+                        isDone = incoming.isDone,
+                        createdAt = incoming.createdAt,
+                        sourceThreadId = incoming.sourceThreadId
+                    )
+                )
+                added++
+            }
+        }
+        if (added > 0) {
+            persistSmartTasks(current)
+        }
+        return added
+    }
+
     private fun loadThreadDrafts(): Map<Long, String> {
         val raw = prefs.getString("thread_drafts", null)
         if (raw.isNullOrBlank()) return emptyMap()
@@ -720,6 +749,7 @@ class SettingsRepository(
             localMaxTokens = prefs.getInt("local_max_tokens", 1024),
             safetyConfirmEnabled = prefs.getBoolean("safety_confirm", true),
             biometricConfirmEnabled = prefs.getBoolean("biometric_confirm", false),
+            appLockEnabled = prefs.getBoolean("app_lock_enabled", false),
             redactSensitiveData = prefs.getBoolean("redact_sensitive_data", true),
             protectBankingApps = prefs.getBoolean("protect_banking_apps", true),
             protectedPackages = parsedProtected,
@@ -782,6 +812,7 @@ class SettingsRepository(
             .putInt("local_max_tokens", updated.localMaxTokens)
             .putBoolean("safety_confirm", updated.safetyConfirmEnabled)
             .putBoolean("biometric_confirm", updated.biometricConfirmEnabled)
+            .putBoolean("app_lock_enabled", updated.appLockEnabled)
             .putBoolean("redact_sensitive_data", updated.redactSensitiveData)
             .putBoolean("protect_banking_apps", updated.protectBankingApps)
             .putString("protected_packages", json.encodeToString(updated.protectedPackages))

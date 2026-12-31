@@ -1089,7 +1089,7 @@ fun ChatHomeScreen(
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
                     !activeThreadTitle.isNullOrBlank() && chatThreads.size > 1 -> "💬 $activeThreadTitle"
-                    else -> if (isUz) "v5.9 • Ko'p Fayl, CSV & 0-ms Kesh" else "v5.9 • Multi-File, CSV & 0-ms Cache"
+                    else -> if (isUz) "v6.0 • Qulf, Zaxira 2.0 & 150+ Test" else "v6.0 • App Lock, Backup 2.0 & Pro"
                 }
                 Text(
                     text = subtitle,

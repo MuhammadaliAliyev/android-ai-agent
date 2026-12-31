@@ -42,6 +42,9 @@ data class SafeSettingsSnapshot(
     val assistantTone: String = AssistantTone.BALANCED.name,
     val chatFontScale: String = ChatFontScale.NORMAL.name,
     val tokenBudgetLimit: Long = 0L,
+    val smartClipboardEnabled: Boolean = true,
+    val responseCacheEnabled: Boolean = true,
+    val appLockEnabled: Boolean = false,
     val shakeToAskEnabled: Boolean = false,
     val floatingBubbleEnabled: Boolean = true,
     val bubbleOnlyDuringTasks: Boolean = true,
@@ -50,17 +53,19 @@ data class SafeSettingsSnapshot(
 
 @Serializable
 data class FullBackupBundle(
-    val formatVersion: Int = 1,
+    val formatVersion: Int = 2,
     val exportedAt: Long = System.currentTimeMillis(),
     val settings: SafeSettingsSnapshot = SafeSettingsSnapshot(),
     val memories: List<UserMemoryFact> = emptyList(),
-    val workflows: List<ExportedWorkflow> = emptyList()
+    val workflows: List<ExportedWorkflow> = emptyList(),
+    val smartTasks: List<SmartTaskItem> = emptyList()
 )
 
 data class RestoredBackupData(
     val settingsSnapshot: SafeSettingsSnapshot,
     val memories: List<UserMemoryFact>,
-    val workflows: List<SavedWorkflowEntity>
+    val workflows: List<SavedWorkflowEntity>,
+    val smartTasks: List<SmartTaskItem> = emptyList()
 )
 
 object FullBackupCodec {
@@ -73,7 +78,8 @@ object FullBackupCodec {
     fun exportAll(
         settings: AgentSettings,
         memories: List<UserMemoryFact>,
-        workflows: List<SavedWorkflowEntity>
+        workflows: List<SavedWorkflowEntity>,
+        smartTasks: List<SmartTaskItem> = emptyList()
     ): String {
         val snapshot = SafeSettingsSnapshot(
             aiMode = settings.aiMode.name,
@@ -108,6 +114,9 @@ object FullBackupCodec {
             assistantTone = settings.assistantTone.name,
             chatFontScale = settings.chatFontScale.name,
             tokenBudgetLimit = settings.tokenBudgetLimit,
+            smartClipboardEnabled = settings.smartClipboardEnabled,
+            responseCacheEnabled = settings.responseCacheEnabled,
+            appLockEnabled = settings.appLockEnabled,
             shakeToAskEnabled = settings.shakeToAskEnabled,
             floatingBubbleEnabled = settings.floatingBubbleEnabled,
             bubbleOnlyDuringTasks = settings.bubbleOnlyDuringTasks,
@@ -128,10 +137,11 @@ object FullBackupCodec {
         }
         return json.encodeToString(
             FullBackupBundle(
-                formatVersion = 1,
+                formatVersion = 2,
                 settings = snapshot,
                 memories = memories,
-                workflows = exportedWorkflows
+                workflows = exportedWorkflows,
+                smartTasks = smartTasks.filter { it.title.isNotBlank() }.take(100)
             )
         )
     }
@@ -162,7 +172,8 @@ object FullBackupCodec {
         RestoredBackupData(
             settingsSnapshot = bundle.settings,
             memories = bundle.memories.filter { it.fact.isNotBlank() },
-            workflows = restoredWorkflows
+            workflows = restoredWorkflows,
+            smartTasks = bundle.smartTasks.filter { it.title.isNotBlank() }.take(100)
         )
     }
 
@@ -189,6 +200,7 @@ object FullBackupCodec {
             temperature = snap.temperature,
             safetyConfirmEnabled = snap.safetyConfirmEnabled,
             biometricConfirmEnabled = snap.biometricConfirmEnabled,
+            appLockEnabled = snap.appLockEnabled,
             redactSensitiveData = snap.redactSensitiveData,
             protectBankingApps = snap.protectBankingApps,
             protectedPackages = snap.protectedPackages.ifEmpty { current.protectedPackages },
@@ -200,6 +212,8 @@ object FullBackupCodec {
             assistantTone = runCatching { AssistantTone.valueOf(snap.assistantTone) }.getOrDefault(current.assistantTone),
             chatFontScale = runCatching { ChatFontScale.valueOf(snap.chatFontScale) }.getOrDefault(current.chatFontScale),
             tokenBudgetLimit = snap.tokenBudgetLimit,
+            smartClipboardEnabled = snap.smartClipboardEnabled,
+            responseCacheEnabled = snap.responseCacheEnabled,
             shakeToAskEnabled = snap.shakeToAskEnabled,
             floatingBubbleEnabled = snap.floatingBubbleEnabled,
             bubbleOnlyDuringTasks = snap.bubbleOnlyDuringTasks,

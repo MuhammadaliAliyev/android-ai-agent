@@ -535,7 +535,7 @@ class MainViewModel @Inject constructor(
     val apkInstallState: StateFlow<com.phoneagent.app.system.ApkInstallState> =
         com.phoneagent.app.system.InAppApkInstaller.state
 
-    fun checkForAppUpdate(currentVersion: String = "5.9.0") {
+    fun checkForAppUpdate(currentVersion: String = "6.0.0") {
         if (_isCheckingUpdate.value) return
         viewModelScope.launch {
             _isCheckingUpdate.value = true
@@ -616,7 +616,8 @@ class MainViewModel @Inject constructor(
     fun exportFullBackupJson(): String = com.phoneagent.app.data.FullBackupCodec.exportAll(
         settings = settingsRepo.settings.value,
         memories = settingsRepo.userMemories.value,
-        workflows = workflows.value
+        workflows = workflows.value,
+        smartTasks = settingsRepo.smartTasks.value
     )
 
     fun importFullBackupJson(rawJson: String, onDone: (Result<String>) -> Unit) {
@@ -633,6 +634,7 @@ class MainViewModel @Inject constructor(
             data.memories.forEach { m ->
                 if (settingsRepo.addUserMemory(m.fact, m.category) != null) memAdded++
             }
+            val tasksAdded = settingsRepo.restoreSmartTasks(data.smartTasks)
             val existingWf = workflows.value.map { it.name.trim().lowercase() }.toSet()
             var wfAdded = 0
             data.workflows.forEach { wf ->
@@ -644,9 +646,9 @@ class MainViewModel @Inject constructor(
             }
             val isUz = settingsRepo.settings.value.language == "uz"
             val summary = if (isUz) {
-                "✓ Tiklandi: sozlamalar, $memAdded xotira, $wfAdded makros"
+                "✓ Tiklandi: sozlamalar, $memAdded xotira, $wfAdded makros, $tasksAdded vazifa"
             } else {
-                "✓ Restored: settings, $memAdded memories, $wfAdded workflows"
+                "✓ Restored: settings, $memAdded memories, $wfAdded workflows, $tasksAdded tasks"
             }
             onDone(Result.success(summary))
         }

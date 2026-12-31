@@ -1194,6 +1194,39 @@ fun SettingsScreen(vm: MainViewModel) {
                 }
 
                 SettingSwitchRow(
+                    title = if (isUz) "🔒 Biometrik ilova qulfi (App Lock)" else "🔒 Biometric App Lock",
+                    subtitle = if (isUz) "Ilovani ochganda barmoq izi yoki PIN orqali shaxsiy chatlar va xotirani himoyalaydi"
+                    else "Require fingerprint or PIN when opening the app to protect private chats & memory",
+                    checked = settings.appLockEnabled,
+                    onCheckedChange = { wantEnabled ->
+                        if (wantEnabled && !com.phoneagent.app.safety.BiometricAuthHelper.isDeviceAuthAvailable(context)) {
+                            android.widget.Toast.makeText(
+                                context,
+                                if (isUz) "Avval telefon sozlamalaridan ekran qulfi (PIN/Barmoq izi) o'rnating"
+                                else "Set up a device screen lock (PIN/Biometric) first",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            com.phoneagent.app.safety.BiometricAuthHelper.authenticate(
+                                context = context,
+                                title = if (isUz) "Ilova qulfi" else "App Lock",
+                                subtitle = if (wantEnabled) {
+                                    if (isUz) "Ilova qulfini yoqishni tasdiqlang" else "Confirm enabling App Lock"
+                                } else {
+                                    if (isUz) "Ilova qulfini o'chirishni tasdiqlang" else "Confirm disabling App Lock"
+                                },
+                                cancelLabel = if (isUz) "Bekor qilish" else "Cancel",
+                                onAuthenticated = {
+                                    vm.updateSettings { it.copy(appLockEnabled = wantEnabled) }
+                                },
+                                onCancelled = {}
+                            )
+                        }
+                    },
+                    switchTag = "app_lock_switch"
+                )
+
+                SettingSwitchRow(
                     title = if (isUz) "Bank va to'lov ilovalarini himoyalash" else "Protect Banking & Payment Apps",
                     subtitle = if (isUz) "Payme, Click, Uzum Bank kabi ilovalar ochiq bo'lsa agent ruxsatsiz ishlamaydi"
                     else "Pause and require explicit approval whenever a banking/payment app is in foreground",
@@ -1562,7 +1595,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { vm.checkForAppUpdate("5.9.0") },
+                        onClick = { vm.checkForAppUpdate("6.0.0") },
                         enabled = !isCheckingUpdate,
                         modifier = Modifier
                             .weight(1f)
@@ -1715,7 +1748,7 @@ fun SettingsScreen(vm: MainViewModel) {
         }
 
         Text(
-            text = "PhoneAgent AI v5.9.0",
+            text = "PhoneAgent AI v6.0.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)
