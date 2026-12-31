@@ -538,6 +538,14 @@ internal fun QuickTuningSheetContent(
         )
 
         SettingSwitchRow(
+            title = if (isUz) "⚡ Tezkor oflayn buyruqlar (0 token)" else "⚡ Instant Offline Commands",
+            subtitle = if (isUz) "Chiroq, ovoz, taymer, kalkulyatorni API'siz bir zumda bajaradi"
+            else "Run flashlight, volume, timers & calculator locally in <10ms",
+            checked = settings.instantLocalCommandsEnabled,
+            onCheckedChange = { enabled -> onUpdate { it.copy(instantLocalCommandsEnabled = enabled) } }
+        )
+
+        SettingSwitchRow(
             title = if (isUz) "📳 Yumshoq tebranish" else "📳 Haptic Feedback",
             subtitle = if (isUz) "Yuborish va mikrofon bosilganda sezgir tebranish"
             else "Subtle tactile feedback on mic, send, and safety prompts",
@@ -677,6 +685,18 @@ internal fun ChatMessageBubble(
                     if (!msg.isUser && msg.stepsExecuted > 0) {
                         Text(
                             text = if (isUz) "• ${msg.stepsExecuted} qadam" else "• ${msg.stepsExecuted} steps",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = textColor.copy(alpha = 0.75f)
+                        )
+                    }
+                    if (!msg.isUser && msg.latencyMs > 0L) {
+                        val speedLabel = if (msg.latencyMs < 100L) {
+                            if (isUz) "• ⚡ Oflayn" else "• ⚡ Instant"
+                        } else {
+                            String.format(Locale.US, "• ⚡ %.1fs", msg.latencyMs / 1000.0)
+                        }
+                        Text(
+                            text = speedLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = textColor.copy(alpha = 0.75f)
                         )

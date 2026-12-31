@@ -52,7 +52,8 @@ data class ChatMessage(
     val isError: Boolean = false,
     val stepsExecuted: Int = 0,
     val timestamp: Long = System.currentTimeMillis(),
-    val isBookmarked: Boolean = false
+    val isBookmarked: Boolean = false,
+    val latencyMs: Long = 0L
 )
 
 data class WorkflowDraft(
@@ -127,7 +128,8 @@ class AgentOrchestrator @Inject constructor(
                     isError = entity.isError,
                     stepsExecuted = entity.stepsExecuted,
                     timestamp = entity.timestamp,
-                    isBookmarked = entity.isBookmarked
+                    isBookmarked = entity.isBookmarked,
+                    latencyMs = entity.latencyMs
                 )
             }
     }.stateIn(orchestratorScope, SharingStarted.Eagerly, emptyList())
@@ -352,7 +354,9 @@ Safety Rule:
             val runningLabel = if (cfg.language == "uz") "O'ylamoqda..." else "Thinking..."
             _lastResult.value = runningLabel
 
+            val startedAtMs = System.currentTimeMillis()
             val result = runTask(effectiveGoal, priorContext, attachment)
+            val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
             _lastResult.value = result
             val isErr = result.startsWith("AI Error") || result.startsWith("AI xatosi")
 
@@ -361,8 +365,9 @@ Safety Rule:
                     isUser = false,
                     text = result,
                     isError = isErr,
-                    stepsExecuted = _trace.value.count { it.action != "chat" && it.action != "done" },
-                    threadId = threadId
+                    stepsExecuted = _trace.value.count { it.action != "chat" && it.action != "done" && it.action != "offline_calc" },
+                    threadId = threadId,
+                    latencyMs = elapsedMs
                 )
             )
             settingsRepo.touchThread(threadId)
@@ -412,7 +417,9 @@ Safety Rule:
             )
             settingsRepo.touchThread(threadId, firstUserMessage = "👁 $effectiveQuestion")
 
+            val startedAtMs = System.currentTimeMillis()
             val reply = analyzeCurrentScreen(effectiveQuestion)
+            val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
             _lastResult.value = reply
             chatMessageDao.insert(
                 ChatMessageEntity(
@@ -420,7 +427,8 @@ Safety Rule:
                     text = reply,
                     isError = reply.startsWith("AI Error") || reply.startsWith("AI xatosi"),
                     stepsExecuted = 0,
-                    threadId = threadId
+                    threadId = threadId,
+                    latencyMs = elapsedMs
                 )
             )
             settingsRepo.touchThread(threadId)
@@ -892,6 +900,23 @@ Return ONLY valid JSON: {"thought":"daily briefing","action":"chat","params":{},
         )
 
         try {
+            // v5.3: 0-ms, 0-token Local Fast-Path for unambiguous quick device commands & offline calculator
+            if (attachment == null && cfg.instantLocalCommandsEnabled) {
+                val instantCmd = com.phoneagent.app.system.InstantCommandRouter.match(userGoal, isUz)
+                if (instantCmd != null) {
+                    val outcome = com.phoneagent.app.system.InstantCommandRouter.execute(
+                        command = instantCmd,
+                        systemActions = systemActions,
+                        isUz = isUz
+                    )
+                    if (outcome.succeeded) {
+                        recordStep(userGoal, 1, "Instant local fast-path (0 token)", outcome.actionName, "SUCCESS")
+                        updateStatus(if (isUz) "Tayyor" else "Ready")
+                        return outcome.message
+                    }
+                }
+            }
+
             // v4.3: Direct multimodal attachment analysis (Image, PDF render, or Text/JSON/CSV file)
             if (attachment != null) {
                 val hasImg = !attachment.imageBase64Jpeg.isNullOrBlank()

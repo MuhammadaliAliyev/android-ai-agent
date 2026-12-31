@@ -118,6 +118,7 @@ data class AgentSettings(
     val streamingTtsEnabled: Boolean = true,
     val autoSendVoice: Boolean = true,
     val hapticFeedbackEnabled: Boolean = true,
+    val instantLocalCommandsEnabled: Boolean = true,
     val assistantTone: AssistantTone = AssistantTone.BALANCED,
     val chatFontScale: ChatFontScale = ChatFontScale.NORMAL,
     val shakeToAskEnabled: Boolean = false,
@@ -509,6 +510,7 @@ class SettingsRepository(
             streamingTtsEnabled = prefs.getBoolean("streaming_tts_enabled", true),
             autoSendVoice = prefs.getBoolean("auto_send_voice", true),
             hapticFeedbackEnabled = prefs.getBoolean("haptic_feedback_enabled", true),
+            instantLocalCommandsEnabled = prefs.getBoolean("instant_local_commands_enabled", true),
             assistantTone = runCatching {
                 AssistantTone.valueOf(
                     prefs.getString("assistant_tone", AssistantTone.BALANCED.name) ?: AssistantTone.BALANCED.name
@@ -567,6 +569,7 @@ class SettingsRepository(
             .putBoolean("streaming_tts_enabled", updated.streamingTtsEnabled)
             .putBoolean("auto_send_voice", updated.autoSendVoice)
             .putBoolean("haptic_feedback_enabled", updated.hapticFeedbackEnabled)
+            .putBoolean("instant_local_commands_enabled", updated.instantLocalCommandsEnabled)
             .putString("assistant_tone", updated.assistantTone.name)
             .putString("chat_font_scale", updated.chatFontScale.name)
             .putBoolean("shake_to_ask", updated.shakeToAskEnabled)

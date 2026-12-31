@@ -133,7 +133,7 @@ class AgentOrchestratorTest {
 
     @Test
     fun executesFlashlightAndPressEnterAndPassesPriorContext() = runBlocking {
-        settingsRepo.update { it.copy(stepDelayMs = 300, maxSteps = 5, language = "uz") }
+        settingsRepo.update { it.copy(stepDelayMs = 300, maxSteps = 5, language = "uz", instantLocalCommandsEnabled = false) }
 
         var uiVersion = 1
         every { mockAccessibility.observeScreenJson(any()) } answers { "[{\"id\":${uiVersion++}}]" }

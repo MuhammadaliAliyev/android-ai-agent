@@ -730,6 +730,17 @@ fun SettingsScreen(vm: MainViewModel) {
                     switchTag = "haptic_feedback_switch"
                 )
 
+                SettingSwitchRow(
+                    title = if (isUz) "⚡ Tezkor oflayn buyruqlar (0 token)" else "⚡ Instant Offline Commands (0 Token)",
+                    subtitle = if (isUz) "Chiroq, ovoz, taymer, budilnik, ilova ochish va kalkulyatorni API'siz bir zumda bajaradi"
+                    else "Execute flashlight, volume, timer, alarm, app launch & calculator locally in <10ms",
+                    checked = settings.instantLocalCommandsEnabled,
+                    onCheckedChange = { checked ->
+                        vm.updateSettings { it.copy(instantLocalCommandsEnabled = checked) }
+                    },
+                    switchTag = "instant_local_commands_switch"
+                )
+
                 HorizontalDivider()
 
                 SettingSwitchRow(
@@ -1489,7 +1500,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { vm.checkForAppUpdate("5.2.0") },
+                        onClick = { vm.checkForAppUpdate("5.3.0") },
                         enabled = !isCheckingUpdate,
                         modifier = Modifier
                             .weight(1f)
@@ -1642,7 +1653,7 @@ fun SettingsScreen(vm: MainViewModel) {
         }
 
         Text(
-            text = "PhoneAgent AI v5.2.0",
+            text = "PhoneAgent AI v5.3.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)

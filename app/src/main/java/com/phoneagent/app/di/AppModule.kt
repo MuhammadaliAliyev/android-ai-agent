@@ -27,7 +27,8 @@ object AppModule {
                 PhoneAgentDatabase.MIGRATION_1_2,
                 PhoneAgentDatabase.MIGRATION_2_3,
                 PhoneAgentDatabase.MIGRATION_3_4,
-                PhoneAgentDatabase.MIGRATION_4_5
+                PhoneAgentDatabase.MIGRATION_4_5,
+                PhoneAgentDatabase.MIGRATION_5_6
             )
             .build()
 

@@ -12,5 +12,6 @@ data class ChatMessageEntity(
     val stepsExecuted: Int = 0,
     val timestamp: Long = System.currentTimeMillis(),
     val threadId: Long = 1L,
-    val isBookmarked: Boolean = false
+    val isBookmarked: Boolean = false,
+    val latencyMs: Long = 0L
 )
