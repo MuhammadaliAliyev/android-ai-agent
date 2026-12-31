@@ -434,6 +434,60 @@ fun ChatHomeScreen(
         }
     }
 
+    val executeSlashAction: (com.phoneagent.app.data.SlashCommandId) -> Unit = { cmdId ->
+        HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+        when (cmdId) {
+            com.phoneagent.app.data.SlashCommandId.VOICE_NOTE -> {
+                if (vm.voiceManager.hasMicPermission()) {
+                    startVoiceNoteCapture()
+                } else {
+                    pendingVoiceNoteAfterPermission = true
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+            com.phoneagent.app.data.SlashCommandId.DAILY_BRIEF -> {
+                if (!isRunning) vm.startDailyBriefing()
+            }
+            com.phoneagent.app.data.SlashCommandId.NOTIF_DIGEST -> {
+                if (!isRunning) {
+                    val enabled = com.phoneagent.app.system.NotificationStore.isListenerEnabledInSettings(context)
+                    if (!enabled && recentNotifications.isEmpty()) {
+                        showNotifAccessDialog = true
+                    } else {
+                        vm.startNotificationDigest(listenerEnabled = enabled)
+                    }
+                }
+            }
+            com.phoneagent.app.data.SlashCommandId.SCREEN_QA -> {
+                if (!isRunning) vm.startScreenQa()
+            }
+            com.phoneagent.app.data.SlashCommandId.CLEAR_CHAT -> {
+                if (conversation.isNotEmpty() && !isRunning) {
+                    showClearConfirmDialog = true
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    val dispatchInput: (String) -> Unit = { raw ->
+        val clean = raw.trim()
+        if (pendingAttachment == null && clean.startsWith("/")) {
+            when (val res = com.phoneagent.app.data.SlashCommandCatalog.resolve(clean, isUz)) {
+                is com.phoneagent.app.data.SlashResolution.Action -> {
+                    vm.saveThreadDraft(activeThreadId, "")
+                    executeSlashAction(res.id)
+                }
+                is com.phoneagent.app.data.SlashResolution.Prompt -> {
+                    dispatchGoal(res.promptText)
+                }
+                null -> dispatchGoal(clean)
+            }
+        } else {
+            dispatchGoal(clean)
+        }
+    }
+
     LaunchedEffect(pendingQuickAction) {
         val action = pendingQuickAction ?: return@LaunchedEffect
         vm.consumePendingQuickAction()
@@ -980,7 +1034,7 @@ fun ChatHomeScreen(
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
                     !activeThreadTitle.isNullOrBlank() && chatThreads.size > 1 -> "💬 $activeThreadTitle"
-                    else -> if (isUz) "v5.6 • Ovozli Eslatma & Oflayn Navbat" else "v5.6 • Voice Notes & Offline Queue"
+                    else -> if (isUz) "v5.7 • /Buyruqlar & Ovoz Pleyer" else "v5.7 • /Commands & Voice Player"
                 }
                 Text(
                     text = subtitle,
@@ -1079,34 +1133,44 @@ fun ChatHomeScreen(
             }
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
 
-        // Horizontal Quick-Control Strip: AI Mode + Vision Mode + Quick Tuning + Export Chat
+        // Compact Smart Quick-Control Strip (v5.7): 1-tap AI mode cycler + Vision + Tuning + High-frequency tools
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AiMode.entries.forEach { mode ->
-                val label = when (mode) {
-                    AiMode.LOCAL -> "Local"
-                    AiMode.CLOUD_API -> "Cloud"
-                    AiMode.HYBRID_AUTO -> "Hybrid"
-                }
-                FilterChip(
-                    selected = settings.aiMode == mode,
-                    onClick = { vm.setAiMode(mode) },
-                    label = { Text(label, style = MaterialTheme.typography.labelMedium) }
-                )
+            // Single 1-tap AI Mode cycler chip (replaces 3 wide chips, freeing ~180dp of screen width)
+            val modeLabel = when (settings.aiMode) {
+                AiMode.LOCAL -> "📱 Local"
+                AiMode.CLOUD_API -> "☁️ Cloud"
+                AiMode.HYBRID_AUTO -> "⚡ Hybrid"
             }
+            val nextAiMode = when (settings.aiMode) {
+                AiMode.HYBRID_AUTO -> AiMode.CLOUD_API
+                AiMode.CLOUD_API -> AiMode.LOCAL
+                AiMode.LOCAL -> AiMode.HYBRID_AUTO
+            }
+            FilterChip(
+                selected = true,
+                onClick = {
+                    HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                    vm.setAiMode(nextAiMode)
+                },
+                label = { Text(modeLabel, style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier
+                    .height(30.dp)
+                    .testTag("ai_mode_chip")
+            )
 
             // 1-tap Vision Mode quick toggle chip
             val visionLabel = when (settings.visionMode) {
-                VisionMode.AUTO_FALLBACK -> if (isUz) "Vision: Avto" else "Vision: Auto"
-                VisionMode.ALWAYS -> if (isUz) "Vision: Doim" else "Vision: Always"
-                VisionMode.OFF -> if (isUz) "Vision: O'chiq" else "Vision: Off"
+                VisionMode.AUTO_FALLBACK -> if (isUz) "Avto" else "Auto"
+                VisionMode.ALWAYS -> if (isUz) "Doim" else "Always"
+                VisionMode.OFF -> if (isUz) "O'chiq" else "Off"
             }
             AssistChip(
                 onClick = { vm.cycleVisionMode() },
@@ -1115,28 +1179,81 @@ fun ChatHomeScreen(
                         imageVector = if (settings.visionMode == VisionMode.OFF) Icons.Default.VisibilityOff
                         else Icons.Default.RemoveRedEye,
                         contentDescription = null,
-                        modifier = Modifier.size(15.dp),
+                        modifier = Modifier.size(14.dp),
                         tint = if (settings.visionMode == VisionMode.OFF) MaterialTheme.colorScheme.onSurfaceVariant
                         else MaterialTheme.colorScheme.primary
                     )
                 },
-                label = { Text(visionLabel, style = MaterialTheme.typography.labelMedium) },
-                modifier = Modifier.testTag("vision_mode_chip")
+                label = { Text(visionLabel, style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier
+                    .height(30.dp)
+                    .testTag("vision_mode_chip")
             )
 
-            // 1-tap In-Chat Quick Tuning trigger (Tone, Font, Max Steps & Voice without leaving chat!)
+            // 1-tap In-Chat Quick Tuning trigger (Tone, Font, Max Steps & Voice)
             AssistChip(
                 onClick = { showQuickTuningSheet = true },
                 leadingIcon = {
-                    Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(14.dp))
                 },
                 label = {
                     Text(
-                        if (isUz) "${settings.maxSteps} qadam" else "${settings.maxSteps} steps",
-                        style = MaterialTheme.typography.labelMedium
+                        "${settings.maxSteps}",
+                        style = MaterialTheme.typography.labelSmall
                     )
                 },
-                modifier = Modifier.testTag("quick_tuning_chip")
+                modifier = Modifier
+                    .height(30.dp)
+                    .testTag("quick_tuning_chip")
+            )
+
+            // 1-tap Quick Voice Note → Summary + Action Items chip ("🎙 Eslatma") (v5.6)
+            AssistChip(
+                onClick = { executeSlashAction(com.phoneagent.app.data.SlashCommandId.VOICE_NOTE) },
+                enabled = !isRunning && !isListening && !isTranscribing,
+                label = {
+                    Text(
+                        text = if (isUz) "🎙 Eslatma" else "🎙 Note",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                },
+                modifier = Modifier
+                    .height(30.dp)
+                    .testTag("voice_note_chip")
+            )
+
+            // 1-tap 30-second Daily Briefing chip ("☀️ Kunlik") (v4.7)
+            AssistChip(
+                onClick = { executeSlashAction(com.phoneagent.app.data.SlashCommandId.DAILY_BRIEF) },
+                enabled = !isRunning,
+                label = {
+                    Text(
+                        text = if (isUz) "☀️ Kunlik" else "☀️ Brief",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                },
+                modifier = Modifier
+                    .height(30.dp)
+                    .testTag("daily_briefing_chip")
+            )
+
+            // 1-tap Notification Digest chip ("🔔 Xabarlar") (v4.6)
+            val notifCount = recentNotifications.size
+            AssistChip(
+                onClick = { executeSlashAction(com.phoneagent.app.data.SlashCommandId.NOTIF_DIGEST) },
+                enabled = !isRunning,
+                label = {
+                    val lbl = when {
+                        notifCount > 0 && isUz -> "🔔 $notifCount"
+                        notifCount > 0 -> "🔔 $notifCount"
+                        isUz -> "🔔 Xabarlar"
+                        else -> "🔔 Digest"
+                    }
+                    Text(lbl, style = MaterialTheme.typography.labelSmall)
+                },
+                modifier = Modifier
+                    .height(30.dp)
+                    .testTag("notification_digest_chip")
             )
 
             // 1-tap Bookmarked Messages (v5.1)
@@ -1144,13 +1261,15 @@ fun ChatHomeScreen(
                 onClick = { showBookmarksSheet = true },
                 label = {
                     val savedLabel = if (bookmarkedMessages.isNotEmpty()) {
-                        if (isUz) "⭐ Saqlangan (${bookmarkedMessages.size})" else "⭐ Saved (${bookmarkedMessages.size})"
+                        "⭐ ${bookmarkedMessages.size}"
                     } else {
                         if (isUz) "⭐ Saqlangan" else "⭐ Saved"
                     }
-                    Text(savedLabel, style = MaterialTheme.typography.labelMedium)
+                    Text(savedLabel, style = MaterialTheme.typography.labelSmall)
                 },
-                modifier = Modifier.testTag("bookmarks_chip")
+                modifier = Modifier
+                    .height(30.dp)
+                    .testTag("bookmarks_chip")
             )
 
             // 1-tap Active Chat Token & Usage Breakdown chip (v5.2 + v5.5)
@@ -1160,13 +1279,15 @@ fun ChatHomeScreen(
                 label = {
                     val tokText = com.phoneagent.app.data.ApiUsageStats.formatCompact(activeStats.totalTokens)
                     val chipText = if (activeStats.totalRequests > 0L) {
-                        "📊 $tokText tok"
+                        "📊 $tokText"
                     } else {
                         if (isUz) "📊 Sarf" else "📊 Usage"
                     }
-                    Text(chipText, style = MaterialTheme.typography.labelMedium)
+                    Text(chipText, style = MaterialTheme.typography.labelSmall)
                 },
-                modifier = Modifier.testTag("chat_usage_chip")
+                modifier = Modifier
+                    .height(30.dp)
+                    .testTag("chat_usage_chip")
             )
 
             // Active Chat Custom Persona badge when set (v5.5)
@@ -1176,85 +1297,32 @@ fun ChatHomeScreen(
                     onClick = { showThreadsMemorySheet = true },
                     label = {
                         Text(
-                            text = if (isUz) "🎭 Rol faol" else "🎭 Persona",
-                            style = MaterialTheme.typography.labelMedium
+                            text = if (isUz) "🎭 Rol" else "🎭 Persona",
+                            style = MaterialTheme.typography.labelSmall
                         )
                     },
-                    modifier = Modifier.testTag("active_persona_chip")
+                    modifier = Modifier
+                        .height(30.dp)
+                        .testTag("active_persona_chip")
                 )
             }
-
-            // 1-tap Notification Digest chip ("🔔 Xabarlar") — runs on demand with zero battery drain (v4.6)
-            val notifCount = recentNotifications.size
-            AssistChip(
-                onClick = {
-                    val enabled = com.phoneagent.app.system.NotificationStore.isListenerEnabledInSettings(context)
-                    if (!enabled && notifCount == 0) {
-                        showNotifAccessDialog = true
-                    } else {
-                        vm.startNotificationDigest(listenerEnabled = enabled)
-                    }
-                },
-                enabled = !isRunning,
-                label = {
-                    val lbl = when {
-                        notifCount > 0 && isUz -> "🔔 Xabarlar ($notifCount)"
-                        notifCount > 0 -> "🔔 Digest ($notifCount)"
-                        isUz -> "🔔 Xabarlar"
-                        else -> "🔔 Digest"
-                    }
-                    Text(lbl, style = MaterialTheme.typography.labelMedium)
-                },
-                modifier = Modifier.testTag("notification_digest_chip")
-            )
-
-            // 1-tap 30-second Daily Briefing chip ("☀️ Kunlik xulosa") (v4.7)
-            AssistChip(
-                onClick = { vm.startDailyBriefing() },
-                enabled = !isRunning,
-                label = {
-                    Text(
-                        text = if (isUz) "☀️ Kunlik xulosa" else "☀️ Daily Brief",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                },
-                modifier = Modifier.testTag("daily_briefing_chip")
-            )
-
-            // 1-tap Quick Voice Note → Summary + Action Items chip ("🎙 Eslatma") (v5.6)
-            AssistChip(
-                onClick = {
-                    if (vm.voiceManager.hasMicPermission()) {
-                        startVoiceNoteCapture()
-                    } else {
-                        pendingVoiceNoteAfterPermission = true
-                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    }
-                },
-                enabled = !isRunning && !isListening && !isTranscribing,
-                label = {
-                    Text(
-                        text = if (isUz) "🎙 Eslatma" else "🎙 Voice Note",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                },
-                modifier = Modifier.testTag("voice_note_chip")
-            )
 
             // 1-tap Export Chat chip when conversation has messages (v4.5)
             if (conversation.isNotEmpty() && !isRunning) {
                 AssistChip(
                     onClick = { showExportChatDialog = true },
                     leadingIcon = {
-                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp))
                     },
                     label = {
                         Text(
                             if (isUz) "Eksport" else "Export",
-                            style = MaterialTheme.typography.labelMedium
+                            style = MaterialTheme.typography.labelSmall
                         )
                     },
-                    modifier = Modifier.testTag("export_chat_chip")
+                    modifier = Modifier
+                        .height(30.dp)
+                        .testTag("export_chat_chip")
                 )
             }
 
@@ -1811,8 +1879,142 @@ fun ChatHomeScreen(
             }
         }
 
+        // Interactive TTS Mini-Player Bar when reading aloud outside Live Mode (v5.7)
+        if (isSpeaking && !isLiveMode) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(14.dp),
+                tonalElevation = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .testTag("tts_mini_player")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isUz) "Javob o'qilmoqda..." else "Reading aloud...",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .clickable {
+                                HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                                vm.cycleTtsSpeed()
+                            }
+                            .testTag("tts_speed_toggle")
+                    ) {
+                        Text(
+                            text = com.phoneagent.app.data.SlashCommandCatalog.formatTtsSpeed(settings.ttsSpeed),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    FilledTonalIconButton(
+                        onClick = {
+                            HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                            vm.voiceManager.stopSpeaking()
+                        },
+                        modifier = Modifier
+                            .size(30.dp)
+                            .testTag("tts_stop_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Stop,
+                            contentDescription = if (isUz) "Ovozni to'xtatish" else "Stop speaking",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // `/` Slash Command Autocomplete Popover right above composer (v5.7)
+        val slashMatches = remember(input, isUz, isRunning) {
+            if (!isRunning && com.phoneagent.app.data.SlashCommandCatalog.shouldShowSuggestions(input)) {
+                com.phoneagent.app.data.SlashCommandCatalog.matching(input, isUz)
+            } else {
+                emptyList()
+            }
+        }
+        if (slashMatches.isNotEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(16.dp),
+                tonalElevation = 4.dp,
+                shadowElevation = 3.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .testTag("slash_command_menu")
+            ) {
+                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    slashMatches.forEachIndexed { idx, cmd ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                                    if (cmd.expectsArgument) {
+                                        input = "${cmd.commandToken(isUz)} "
+                                    } else {
+                                        input = ""
+                                        vm.saveThreadDraft(activeThreadId, "")
+                                        executeSlashAction(cmd.id)
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .testTag("slash_cmd_${cmd.id.name.lowercase()}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(text = cmd.icon, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = cmd.commandToken(isUz),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = cmd.hint(isUz),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (idx < slashMatches.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Contextual 1-Tap Text Templates Row when typing/pasting text (v4.6)
-        if (input.trim().length >= 3 && !isRunning && !isListening && !isTranscribing && pendingAttachment == null) {
+        if (input.trim().length >= 3 && !input.trimStart().startsWith("/") && !isRunning && !isListening && !isTranscribing && pendingAttachment == null) {
             QuickTextTemplatesRow(
                 isUz = isUz,
                 onSelectTemplate = { tpl ->
@@ -1978,7 +2180,7 @@ fun ChatHomeScreen(
                             if (pendingAttachment != null) {
                                 if (isUz) "Fayl haqida savol..." else "Ask about file..."
                             } else {
-                                if (isUz) "Suhbat yoki buyruq..." else "Chat or command..."
+                                if (isUz) "Xabar yoki /buyruq..." else "Message or /command..."
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -2002,7 +2204,7 @@ fun ChatHomeScreen(
                             if ((input.isNotBlank() || pendingAttachment != null) && !isRunning) {
                                 val goal = input.trim()
                                 input = ""
-                                dispatchGoal(goal)
+                                dispatchInput(goal)
                             }
                         }
                     )
@@ -2088,7 +2290,7 @@ fun ChatHomeScreen(
                             val goal = input.trim()
                             if (goal.isNotEmpty() || pendingAttachment != null) {
                                 input = ""
-                                dispatchGoal(goal)
+                                dispatchInput(goal)
                             }
                         },
                         enabled = input.isNotBlank() || pendingAttachment != null,

@@ -462,6 +462,23 @@ class VoiceManager @Inject constructor(
         }
     }
 
+    /**
+     * Immediately updates playback speed for active Cloud MediaPlayer (if playing)
+     * and Android native TextToSpeech engine for subsequent utterances (v5.7).
+     */
+    fun applyLiveTtsSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.75f, 1.50f)
+        runOnMain {
+            runCatching { tts?.setSpeechRate(clamped) }
+            runCatching {
+                val mp = mediaPlayer
+                if (mp != null && mp.isPlaying) {
+                    mp.playbackParams = mp.playbackParams.setSpeed(clamped)
+                }
+            }
+        }
+    }
+
     fun toggleListening(
         langCode: String,
         onResult: (String) -> Unit,

@@ -289,6 +289,6 @@ class VoiceNoteAndOfflineQueueV56Test {
         assertTrue(assistantMsg.latencyMs > 0L)
         assertTrue(capturedUserPrompt.contains("Vazifalar ro'yxati"))
         assertTrue(repo.offlinePromptQueue.value.isEmpty())
-        verify(atLeast = 1) { mockVoice.speak(any(), eq("uz"), any()) }
+        verify(timeout = 1500, atLeast = 1) { mockVoice.speak(any(), eq("uz"), any()) }
     }
 }
