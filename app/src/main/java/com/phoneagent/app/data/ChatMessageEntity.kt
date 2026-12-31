@@ -11,5 +11,6 @@ data class ChatMessageEntity(
     val isError: Boolean = false,
     val stepsExecuted: Int = 0,
     val timestamp: Long = System.currentTimeMillis(),
-    val threadId: Long = 1L
+    val threadId: Long = 1L,
+    val isBookmarked: Boolean = false
 )

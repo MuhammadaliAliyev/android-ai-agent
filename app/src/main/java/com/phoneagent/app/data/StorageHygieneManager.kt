@@ -140,7 +140,7 @@ object StorageHygieneManager {
                 arrayOf(maxLogs.coerceAtLeast(50))
             )
             sqlite.execSQL(
-                "DELETE FROM chat_messages WHERE id NOT IN (SELECT id FROM chat_messages ORDER BY id DESC LIMIT ?)",
+                "DELETE FROM chat_messages WHERE isBookmarked = 0 AND id NOT IN (SELECT id FROM chat_messages WHERE isBookmarked = 0 ORDER BY id DESC LIMIT ?)",
                 arrayOf(maxMessages.coerceAtLeast(50))
             )
         }

@@ -95,6 +95,7 @@ class SystemIntegrationV35Test {
             override suspend fun clearAll() {}
             override suspend fun deleteByThread(threadId: Long) {}
             override suspend fun deleteFromMessage(threadId: Long, fromMessageId: Long) {}
+            override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
         }
         return AgentOrchestrator(
             llmRouter = router,
@@ -265,6 +266,7 @@ class SystemIntegrationV35Test {
             override suspend fun clearAll() {}
             override suspend fun deleteByThread(threadId: Long) {}
             override suspend fun deleteFromMessage(threadId: Long, fromMessageId: Long) {}
+            override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
         }
         val wfDao = mockk<SavedWorkflowDao>(relaxed = true) {
             every { observeAll() } returns MutableStateFlow(emptyList())

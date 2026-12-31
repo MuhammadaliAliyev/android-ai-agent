@@ -163,6 +163,7 @@ fun ChatHomeScreen(
     val trace by vm.trace.collectAsState()
     val conversation by vm.conversation.collectAsState()
     val allChatMessages by vm.allChatMessages.collectAsState()
+    val bookmarkedMessages by vm.bookmarkedMessages.collectAsState()
     val streamingReply by vm.streamingReply.collectAsState()
     val chatThreads by vm.chatThreads.collectAsState()
     val activeThreadId by vm.activeThreadId.collectAsState()
@@ -195,6 +196,7 @@ fun ChatHomeScreen(
     var showQuickTuningSheet by remember { mutableStateOf(false) }
     var showThreadsMemorySheet by remember { mutableStateOf(false) }
     var showChatSearchSheet by remember { mutableStateOf(false) }
+    var showBookmarksSheet by remember { mutableStateOf(false) }
     var showExportChatDialog by remember { mutableStateOf(false) }
     var showNotifAccessDialog by remember { mutableStateOf(false) }
     var showHandsFreeOverlay by remember { mutableStateOf(false) }
@@ -651,6 +653,40 @@ fun ChatHomeScreen(
         }
     }
 
+    // Bookmarked / Pinned Messages Sheet (v5.1)
+    if (showBookmarksSheet) {
+        ModalBottomSheet(onDismissRequest = { showBookmarksSheet = false }) {
+            BookmarkedMessagesSheetContent(
+                isUz = isUz,
+                bookmarkedMessages = bookmarkedMessages,
+                threads = chatThreads,
+                onCopy = { text ->
+                    copyToDeviceClipboard(context, text)
+                    Toast.makeText(
+                        context,
+                        if (isUz) "Nusxalandi" else "Copied",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onShare = { text ->
+                    shareTextWithIntent(
+                        context = context,
+                        text = text,
+                        chooserTitle = if (isUz) "Saqlangan javobni ulashish" else "Share saved message"
+                    )
+                },
+                onOpenThread = { threadId ->
+                    vm.selectChatThread(threadId)
+                    showBookmarksSheet = false
+                },
+                onRemoveBookmark = { msgId ->
+                    HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                    vm.toggleMessageBookmark(msgId, currentlyBookmarked = true)
+                }
+            )
+        }
+    }
+
     // Multi-Chat Threads, Encrypted Personal Memory & Screen Q&A Sheet (v3.9+)
     if (showThreadsMemorySheet) {
         ModalBottomSheet(onDismissRequest = { showThreadsMemorySheet = false }) {
@@ -894,7 +930,7 @@ fun ChatHomeScreen(
                 modifier = Modifier.testTag("vision_mode_chip")
             )
 
-            // 1-tap In-Chat Quick Tuning trigger (Max Steps & Voice without leaving chat!)
+            // 1-tap In-Chat Quick Tuning trigger (Tone, Font, Max Steps & Voice without leaving chat!)
             AssistChip(
                 onClick = { showQuickTuningSheet = true },
                 leadingIcon = {
@@ -907,6 +943,20 @@ fun ChatHomeScreen(
                     )
                 },
                 modifier = Modifier.testTag("quick_tuning_chip")
+            )
+
+            // 1-tap Bookmarked Messages (v5.1)
+            AssistChip(
+                onClick = { showBookmarksSheet = true },
+                label = {
+                    val savedLabel = if (bookmarkedMessages.isNotEmpty()) {
+                        if (isUz) "⭐ Saqlangan (${bookmarkedMessages.size})" else "⭐ Saved (${bookmarkedMessages.size})"
+                    } else {
+                        if (isUz) "⭐ Saqlangan" else "⭐ Saved"
+                    }
+                    Text(savedLabel, style = MaterialTheme.typography.labelMedium)
+                },
+                modifier = Modifier.testTag("bookmarks_chip")
             )
 
             // 1-tap Notification Digest chip ("🔔 Xabarlar") — runs on demand with zero battery drain (v4.6)
@@ -1018,6 +1068,7 @@ fun ChatHomeScreen(
                             isRunning = isRunning,
                             hasBackupApi = settings.fallbackApiKey.isNotBlank(),
                             hasLocalModel = settings.localModelPath.isNotBlank(),
+                            fontScale = settings.chatFontScale.multiplier,
                             onCopy = {
                                 copyToDeviceClipboard(context, msg.text)
                                 copiedMsgId = msg.id
@@ -1039,6 +1090,10 @@ fun ChatHomeScreen(
                                 )
                             },
                             onRegenerate = { vm.regenerateAssistantMessage(msg.id) },
+                            onToggleBookmark = {
+                                HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                                vm.toggleMessageBookmark(msg.id, msg.isBookmarked)
+                            },
                             onRecoveryAction = { action ->
                                 when (action) {
                                     com.phoneagent.app.data.ErrorRecoveryAction.RETRY_MESSAGE -> {
@@ -1071,6 +1126,7 @@ fun ChatHomeScreen(
                                 isUz = isUz,
                                 isSpeaking = false,
                                 isCopied = false,
+                                fontScale = settings.chatFontScale.multiplier,
                                 onCopy = { copyToDeviceClipboard(context, streamingReply) },
                                 onEditToInput = {},
                                 onSpeak = {},

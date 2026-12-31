@@ -169,18 +169,28 @@ object MarkdownParser {
     }
 }
 
+private fun androidx.compose.ui.text.TextStyle.scaledBy(factor: Float): androidx.compose.ui.text.TextStyle {
+    if (factor == 1.0f) return this
+    return copy(
+        fontSize = if (fontSize.isSp) fontSize * factor else fontSize,
+        lineHeight = if (lineHeight.isSp) lineHeight * factor else lineHeight
+    )
+}
+
 @Composable
 internal fun MarkdownChatText(
     text: String,
     textColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    fontScale: Float = 1.0f
 ) {
     val context = LocalContext.current
     val blocks = remember(text) { MarkdownParser.parseBlocks(text) }
     val inlineCodeBg = textColor.copy(alpha = 0.12f)
+    val bodyStyle = MaterialTheme.typography.bodyMedium.scaledBy(fontScale)
 
     if (blocks.isEmpty()) {
-        Text(text = text, color = textColor, style = MaterialTheme.typography.bodyMedium, modifier = modifier)
+        Text(text = text, color = textColor, style = bodyStyle, modifier = modifier)
         return
     }
 
@@ -192,7 +202,7 @@ internal fun MarkdownChatText(
                         1 -> MaterialTheme.typography.titleMedium
                         2 -> MaterialTheme.typography.titleSmall
                         else -> MaterialTheme.typography.labelLarge
-                    }
+                    }.scaledBy(fontScale)
                     Text(
                         text = MarkdownParser.parseInline(block.text, inlineCodeBg),
                         color = textColor,
@@ -206,13 +216,13 @@ internal fun MarkdownChatText(
                         Text(
                             text = "• ",
                             color = textColor,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = bodyStyle,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = MarkdownParser.parseInline(block.text, inlineCodeBg),
                             color = textColor,
-                            style = MaterialTheme.typography.bodyMedium
+                            style = bodyStyle
                         )
                     }
                 }
@@ -221,7 +231,7 @@ internal fun MarkdownChatText(
                     Text(
                         text = MarkdownParser.parseInline(block.text, inlineCodeBg),
                         color = textColor,
-                        style = MaterialTheme.typography.bodyMedium
+                        style = bodyStyle
                     )
                 }
 
@@ -269,8 +279,8 @@ internal fun MarkdownChatText(
                                 text = block.code,
                                 color = Color(0xFFE2E8F0),
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
+                                fontSize = (12f * fontScale).sp,
+                                lineHeight = (16f * fontScale).sp,
                                 modifier = Modifier.horizontalScroll(rememberScrollState())
                             )
                         }

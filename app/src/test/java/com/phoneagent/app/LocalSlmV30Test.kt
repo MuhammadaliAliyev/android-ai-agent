@@ -191,6 +191,7 @@ class LocalSlmV30Test {
             override suspend fun clearAll() {}
             override suspend fun deleteByThread(threadId: Long) {}
             override suspend fun deleteFromMessage(threadId: Long, fromMessageId: Long) {}
+            override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
         }
         val wfDao = mockk<SavedWorkflowDao>(relaxed = true) {
             every { observeAll() } returns MutableStateFlow(emptyList())

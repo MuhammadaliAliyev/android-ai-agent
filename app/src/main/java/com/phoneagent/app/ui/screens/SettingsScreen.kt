@@ -51,6 +51,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -199,13 +200,17 @@ fun SettingsScreen(vm: MainViewModel) {
         }
     }
 
+    val contentScrollState = rememberScrollState()
+    LaunchedEffect(selectedCategory) {
+        contentScrollState.scrollTo(0)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
             text = if (isUz) "Sozlamalar" else "Settings",
@@ -213,7 +218,7 @@ fun SettingsScreen(vm: MainViewModel) {
             fontWeight = FontWeight.Bold
         )
 
-        // Organized Settings Category Bar (v4.1)
+        // Organized Settings Category Bar (pinned at top for instant tab switching)
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -247,6 +252,13 @@ fun SettingsScreen(vm: MainViewModel) {
             )
         }
 
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(contentScrollState),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
         // SECTION 1: VISION (SET-OF-MARK) & AGENT EXECUTION CONTROLS (Tab 0)
         if (selectedCategory == 0) {
         ElevatedCard(Modifier.fillMaxWidth()) {
@@ -476,6 +488,48 @@ fun SettingsScreen(vm: MainViewModel) {
                         onClick = { vm.updateSettings { it.copy(language = "en") } },
                         label = { Text("English (EN)") }
                     )
+                }
+
+                Text(
+                    text = if (isUz) "🎭 SI javob uslubi (Tone):" else "🎭 Assistant Tone:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    com.phoneagent.app.data.AssistantTone.entries.forEach { tone ->
+                        FilterChip(
+                            selected = settings.assistantTone == tone,
+                            onClick = { vm.updateSettings { it.copy(assistantTone = tone) } },
+                            label = {
+                                Text(
+                                    com.phoneagent.app.data.PersonalizationHelpers.toneLabel(tone, isUz),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            modifier = Modifier.testTag("settings_tone_${tone.name.lowercase()}")
+                        )
+                    }
+                }
+
+                Text(
+                    text = if (isUz) "🔤 Chat shrift o'lchami:" else "🔤 Chat Font Size:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.phoneagent.app.data.ChatFontScale.entries.forEach { scale ->
+                        FilterChip(
+                            selected = settings.chatFontScale == scale,
+                            onClick = { vm.updateSettings { it.copy(chatFontScale = scale) } },
+                            label = {
+                                Text(com.phoneagent.app.data.PersonalizationHelpers.fontScaleLabel(scale, isUz))
+                            },
+                            modifier = Modifier.testTag("settings_font_${scale.name.lowercase()}")
+                        )
+                    }
                 }
 
                 HorizontalDivider()
@@ -1388,7 +1442,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { vm.checkForAppUpdate("5.0.0") },
+                        onClick = { vm.checkForAppUpdate("5.1.0") },
                         enabled = !isCheckingUpdate,
                         modifier = Modifier
                             .weight(1f)
@@ -1541,11 +1595,12 @@ fun SettingsScreen(vm: MainViewModel) {
         }
 
         Text(
-            text = "PhoneAgent AI v5.0.0",
+            text = "PhoneAgent AI v5.1.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)
         )
+        }
     }
 }
 

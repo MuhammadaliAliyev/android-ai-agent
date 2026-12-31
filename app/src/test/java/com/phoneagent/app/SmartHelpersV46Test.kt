@@ -149,6 +149,7 @@ class SmartHelpersV46Test {
                 storedMessages.removeAll { it.threadId == threadId && it.id >= fromMessageId }
                 state.value = storedMessages.toList()
             }
+            override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
         }
 
         val fakeProvider = mockk<LlmProvider>()

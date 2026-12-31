@@ -32,6 +32,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
@@ -58,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,9 +68,12 @@ import androidx.compose.ui.unit.dp
 import com.phoneagent.app.agent.ChatMessage
 import com.phoneagent.app.agent.TraceItem
 import com.phoneagent.app.data.AgentSettings
+import com.phoneagent.app.data.AssistantTone
+import com.phoneagent.app.data.ChatFontScale
 import com.phoneagent.app.data.ChatMessageEntity
 import com.phoneagent.app.data.ChatThread
 import com.phoneagent.app.data.ChatUtilities
+import com.phoneagent.app.data.PersonalizationHelpers
 import com.phoneagent.app.data.SttEngine
 import com.phoneagent.app.data.TtsEngine
 import com.phoneagent.app.data.VisionMode
@@ -384,6 +390,7 @@ internal fun QuickPromptsSheetContent(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun QuickTuningSheetContent(
     settings: AgentSettings,
@@ -394,6 +401,7 @@ internal fun QuickTuningSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -408,6 +416,46 @@ internal fun QuickTuningSheetContent(
                 Text(if (isUz) "Barcha sozlamalar →" else "All Settings →")
             }
         }
+
+        Text(
+            text = if (isUz) "🎭 SI javob uslubi:" else "🎭 Assistant Tone:",
+            style = MaterialTheme.typography.labelLarge
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            AssistantTone.entries.forEach { tone ->
+                FilterChip(
+                    selected = settings.assistantTone == tone,
+                    onClick = { onUpdate { it.copy(assistantTone = tone) } },
+                    label = {
+                        Text(
+                            text = PersonalizationHelpers.toneLabel(tone, isUz),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    },
+                    modifier = Modifier.testTag("quick_tone_${tone.name.lowercase()}")
+                )
+            }
+        }
+
+        Text(
+            text = if (isUz) "🔤 Chat shrift o'lchami:" else "🔤 Chat Font Size:",
+            style = MaterialTheme.typography.labelLarge
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChatFontScale.entries.forEach { scale ->
+                FilterChip(
+                    selected = settings.chatFontScale == scale,
+                    onClick = { onUpdate { it.copy(chatFontScale = scale) } },
+                    label = { Text(PersonalizationHelpers.fontScaleLabel(scale, isUz)) },
+                    modifier = Modifier.testTag("quick_font_${scale.name.lowercase()}")
+                )
+            }
+        }
+
+        HorizontalDivider()
 
         Text(
             text = if (isUz) "👁 Vision (Ekran ko'rish) rejimi:" else "👁 Vision Screen Mode:",
@@ -511,12 +559,14 @@ internal fun ChatMessageBubble(
     isRunning: Boolean = false,
     hasBackupApi: Boolean = false,
     hasLocalModel: Boolean = false,
+    fontScale: Float = 1.0f,
     onCopy: () -> Unit,
     onEditToInput: () -> Unit,
     onSpeak: () -> Unit,
     onRetry: () -> Unit,
     onShare: () -> Unit = {},
     onRegenerate: () -> Unit = {},
+    onToggleBookmark: () -> Unit = {},
     onRecoveryAction: (com.phoneagent.app.data.ErrorRecoveryAction) -> Unit = {}
 ) {
     val align = if (msg.isUser) Alignment.End else Alignment.Start
@@ -531,6 +581,12 @@ internal fun ChatMessageBubble(
         else -> MaterialTheme.colorScheme.onSurface
     }
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val userTextStyle = MaterialTheme.typography.bodyMedium.let { s ->
+        if (fontScale == 1.0f) s else s.copy(
+            fontSize = if (s.fontSize.isSp) s.fontSize * fontScale else s.fontSize,
+            lineHeight = if (s.lineHeight.isSp) s.lineHeight * fontScale else s.lineHeight
+        )
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -551,12 +607,13 @@ internal fun ChatMessageBubble(
                     Text(
                         text = msg.text,
                         color = textColor,
-                        style = MaterialTheme.typography.bodyMedium
+                        style = userTextStyle
                     )
                 } else {
                     MarkdownChatText(
                         text = msg.text,
-                        textColor = textColor
+                        textColor = textColor,
+                        fontScale = fontScale
                     )
                     if (msg.isError && msg.id > 0L) {
                         val diagnosis = remember(msg.text, isUz, hasBackupApi, hasLocalModel) {
@@ -625,6 +682,26 @@ internal fun ChatMessageBubble(
                         )
                     }
                     Spacer(Modifier.weight(1f))
+
+                    if (msg.id > 0L) {
+                        IconButton(
+                            onClick = onToggleBookmark,
+                            modifier = Modifier
+                                .size(26.dp)
+                                .testTag("msg_bookmark_${msg.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (msg.isBookmarked) Icons.Default.Star else Icons.Default.StarBorder,
+                                contentDescription = if (msg.isBookmarked) {
+                                    if (isUz) "Saqlangandan olib tashlash" else "Remove bookmark"
+                                } else {
+                                    if (isUz) "Saqlash" else "Bookmark"
+                                },
+                                tint = if (msg.isBookmarked) Color(0xFFF59E0B) else textColor.copy(alpha = 0.85f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
 
                     IconButton(onClick = onCopy, modifier = Modifier.size(26.dp)) {
                         Icon(
@@ -921,6 +998,171 @@ internal fun ChatSearchSheetContent(
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+internal fun BookmarkedMessagesSheetContent(
+    isUz: Boolean,
+    bookmarkedMessages: List<ChatMessageEntity>,
+    threads: List<ChatThread>,
+    onCopy: (String) -> Unit,
+    onShare: (String) -> Unit,
+    onOpenThread: (Long) -> Unit,
+    onRemoveBookmark: (Long) -> Unit
+) {
+    var filterQuery by rememberSaveable { mutableStateOf("") }
+    val threadTitles = remember(threads) { threads.associate { it.id to it.title } }
+    val filtered = remember(bookmarkedMessages, filterQuery) {
+        PersonalizationHelpers.filterBookmarkedMessages(bookmarkedMessages, filterQuery)
+    }
+    val dateFmt = remember { SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Default.Star,
+                contentDescription = null,
+                tint = Color(0xFFF59E0B),
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (isUz) "Saqlangan javoblar (${bookmarkedMessages.size})"
+                else "Saved Messages (${bookmarkedMessages.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        if (bookmarkedMessages.isNotEmpty()) {
+            OutlinedTextField(
+                value = filterQuery,
+                onValueChange = { filterQuery = it },
+                placeholder = {
+                    Text(if (isUz) "Saqlanganlardan qidirish..." else "Filter saved messages...")
+                },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = if (filterQuery.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { filterQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear")
+                        }
+                    }
+                } else null,
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("bookmarks_filter_input")
+            )
+        }
+
+        if (filtered.isEmpty()) {
+            Text(
+                text = if (bookmarkedMessages.isEmpty()) {
+                    if (isUz) "Hozircha saqlangan xabar yo'q. Muhim javob ostidagi ⭐ belgisini bosing — u avtomatik tozalashda ham o'chib ketmaydi."
+                    else "No saved messages yet. Tap ⭐ on any chat bubble to pin it here (immune to auto-pruning)."
+                } else {
+                    if (isUz) "Mos saqlangan xabar topilmadi." else "No matching saved messages."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 12.dp)
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                filtered.forEach { item ->
+                    val title = threadTitles[item.threadId] ?: if (isUz) "Suhbat" else "Chat"
+                    ElevatedCard(
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenThread(item.threadId) }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "💬 $title",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = dateFmt.format(Date(item.timestamp)),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = (if (item.isUser) "👤 " else "✦ ") + item.text,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 5,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = { onCopy(item.text) },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.ContentCopy,
+                                        contentDescription = if (isUz) "Nusxalash" else "Copy",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onShare(item.text) },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Share,
+                                        contentDescription = if (isUz) "Ulashish" else "Share",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRemoveBookmark(item.id) },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Star,
+                                        contentDescription = if (isUz) "Olib tashlash" else "Unbookmark",
+                                        tint = Color(0xFFF59E0B),
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }

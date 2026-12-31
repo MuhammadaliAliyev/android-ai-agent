@@ -21,6 +21,12 @@ enum class TtsEngine { ANDROID_NATIVE, CLOUD_AI }
 enum class VisionMode { OFF, AUTO_FALLBACK, ALWAYS }
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class LocalDelegate { AUTO, CPU, GPU }
+enum class AssistantTone { BALANCED, CONCISE, DETAILED, FORMAL, DEVELOPER }
+enum class ChatFontScale(val multiplier: Float) {
+    SMALL(0.90f),
+    NORMAL(1.00f),
+    LARGE(1.16f)
+}
 
 @Serializable
 data class ChatThread(
@@ -87,6 +93,8 @@ data class AgentSettings(
     val streamingTtsEnabled: Boolean = true,
     val autoSendVoice: Boolean = true,
     val hapticFeedbackEnabled: Boolean = true,
+    val assistantTone: AssistantTone = AssistantTone.BALANCED,
+    val chatFontScale: ChatFontScale = ChatFontScale.NORMAL,
     val shakeToAskEnabled: Boolean = false,
     val floatingBubbleEnabled: Boolean = true,
     val bubbleOnlyDuringTasks: Boolean = true,
@@ -410,6 +418,16 @@ class SettingsRepository(
             streamingTtsEnabled = prefs.getBoolean("streaming_tts_enabled", true),
             autoSendVoice = prefs.getBoolean("auto_send_voice", true),
             hapticFeedbackEnabled = prefs.getBoolean("haptic_feedback_enabled", true),
+            assistantTone = runCatching {
+                AssistantTone.valueOf(
+                    prefs.getString("assistant_tone", AssistantTone.BALANCED.name) ?: AssistantTone.BALANCED.name
+                )
+            }.getOrDefault(AssistantTone.BALANCED),
+            chatFontScale = runCatching {
+                ChatFontScale.valueOf(
+                    prefs.getString("chat_font_scale", ChatFontScale.NORMAL.name) ?: ChatFontScale.NORMAL.name
+                )
+            }.getOrDefault(ChatFontScale.NORMAL),
             shakeToAskEnabled = prefs.getBoolean("shake_to_ask", false),
             floatingBubbleEnabled = prefs.getBoolean("floating_bubble", true),
             bubbleOnlyDuringTasks = prefs.getBoolean("bubble_only_during_tasks", true),
@@ -458,6 +476,8 @@ class SettingsRepository(
             .putBoolean("streaming_tts_enabled", updated.streamingTtsEnabled)
             .putBoolean("auto_send_voice", updated.autoSendVoice)
             .putBoolean("haptic_feedback_enabled", updated.hapticFeedbackEnabled)
+            .putString("assistant_tone", updated.assistantTone.name)
+            .putString("chat_font_scale", updated.chatFontScale.name)
             .putBoolean("shake_to_ask", updated.shakeToAskEnabled)
             .putBoolean("floating_bubble", updated.floatingBubbleEnabled)
             .putBoolean("bubble_only_during_tasks", updated.bubbleOnlyDuringTasks)

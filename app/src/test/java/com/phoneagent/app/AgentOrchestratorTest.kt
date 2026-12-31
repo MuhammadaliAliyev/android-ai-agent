@@ -90,6 +90,7 @@ class AgentOrchestratorTest {
             messages.removeAll { it.threadId == threadId && it.id >= fromMessageId }
             flow.value = messages.toList()
         }
+        override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
     }
 
     @Before

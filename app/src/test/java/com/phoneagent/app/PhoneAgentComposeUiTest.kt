@@ -57,6 +57,7 @@ class PhoneAgentComposeUiTest {
             override suspend fun clearAll() {}
             override suspend fun deleteByThread(threadId: Long) {}
             override suspend fun deleteFromMessage(threadId: Long, fromMessageId: Long) {}
+            override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
         }
         val guardrail = SafetyGuardrail()
         val voiceManager = VoiceManager(

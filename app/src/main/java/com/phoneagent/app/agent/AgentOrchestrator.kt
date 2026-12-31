@@ -51,7 +51,8 @@ data class ChatMessage(
     val text: String,
     val isError: Boolean = false,
     val stepsExecuted: Int = 0,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val isBookmarked: Boolean = false
 )
 
 data class WorkflowDraft(
@@ -107,6 +108,10 @@ class AgentOrchestrator @Inject constructor(
     val allChatMessages: StateFlow<List<ChatMessageEntity>> = chatMessageDao.observeAll()
         .stateIn(orchestratorScope, SharingStarted.Eagerly, emptyList())
 
+    val bookmarkedMessages: StateFlow<List<ChatMessageEntity>> = allChatMessages
+        .map { entities -> com.phoneagent.app.data.PersonalizationHelpers.filterBookmarkedMessages(entities) }
+        .stateIn(orchestratorScope, SharingStarted.Eagerly, emptyList())
+
     val conversation: StateFlow<List<ChatMessage>> = kotlinx.coroutines.flow.combine(
         allChatMessages,
         settingsRepo.activeThreadId
@@ -121,7 +126,8 @@ class AgentOrchestrator @Inject constructor(
                     text = entity.text,
                     isError = entity.isError,
                     stepsExecuted = entity.stepsExecuted,
-                    timestamp = entity.timestamp
+                    timestamp = entity.timestamp,
+                    isBookmarked = entity.isBookmarked
                 )
             }
     }.stateIn(orchestratorScope, SharingStarted.Eagerly, emptyList())
@@ -143,6 +149,14 @@ class AgentOrchestrator @Inject constructor(
         }
     }
 
+    internal fun buildToneContextBlock(): String {
+        val cfg = settingsRepo.settings.value
+        return com.phoneagent.app.data.PersonalizationHelpers.buildToneInstruction(
+            tone = cfg.assistantTone,
+            langCode = cfg.language
+        )
+    }
+
     private fun buildSystemPrompt(
         langCode: String,
         accessibilityAvailable: Boolean,
@@ -155,6 +169,7 @@ class AgentOrchestrator @Inject constructor(
             "Phone screen control (Accessibility Service) is currently OFF. You can STILL chat naturally and answer any question, or execute direct system actions (open_app, open_settings, flashlight, volume, set_alarm, dial, open_sms)."
         }
         val memoryNote = buildMemoryContextBlock()
+        val toneNote = buildToneContextBlock()
 
         val visionNote = if (hasVisionImage) {
             """
@@ -169,7 +184,7 @@ VISION (SET-OF-MARK) SCREENSHOT ATTACHED:
         return """
 You are PhoneAgent AI, a friendly, smart conversational assistant AND autonomous Android controller.
 $modeNote
-$visionNote$memoryNote
+$visionNote$memoryNote$toneNote
 Always reply naturally in $replyLang.
 
 Return a valid JSON object matching this schema:
@@ -781,6 +796,13 @@ Return ONLY valid JSON: {"thought":"daily briefing","action":"chat","params":{},
         _lastResult.value = ""
     }
 
+    fun toggleMessageBookmark(messageId: Long, currentlyBookmarked: Boolean) {
+        if (messageId <= 0L) return
+        orchestratorScope.launch {
+            chatMessageDao.setBookmarked(messageId, !currentlyBookmarked)
+        }
+    }
+
     fun deleteThreadMessages(threadId: Long) {
         orchestratorScope.launch {
             chatMessageDao.deleteByThread(threadId)
@@ -880,10 +902,11 @@ Return ONLY valid JSON: {"thought":"daily briefing","action":"chat","params":{},
                 )
                 val replyLang = if (isUz) "Uzbek (O'zbek tili)" else "English"
                 val memoryNote = buildMemoryContextBlock()
+                val toneNote = buildToneContextBlock()
                 val attachSys = """
 You are PhoneAgent AI analyzing a user-attached file (${attachment.kind.name}: ${attachment.displayName}).
 Answer clearly, accurately, and concisely in $replyLang. Use clean Markdown (headings, bullets, code blocks) where helpful.
-Return ONLY valid JSON: {"thought":"attachment analysis","action":"chat","params":{},"requires_confirmation":false,"is_done":true,"message":"<your detailed answer in $replyLang>"}$memoryNote
+Return ONLY valid JSON: {"thought":"attachment analysis","action":"chat","params":{},"requires_confirmation":false,"is_done":true,"message":"<your detailed answer in $replyLang>"}$memoryNote$toneNote
 """.trimIndent()
                 val attachPrompt = buildString {
                     if (conversationSummary.isNotBlank()) {
@@ -923,8 +946,9 @@ Return ONLY valid JSON: {"thought":"attachment analysis","action":"chat","params
                     updateStatus(if (isUz) "Javob yozilmoqda..." else "Streaming reply...")
                     val replyLang = if (isUz) "Uzbek (O'zbek tili)" else "English"
                     val memoryNote = buildMemoryContextBlock()
+                    val toneNote = buildToneContextBlock()
                     val chatSys = "You are PhoneAgent AI, a friendly, concise, and helpful assistant. " +
-                        "Reply naturally in $replyLang. Do NOT output JSON — reply in plain natural text.$memoryNote"
+                        "Reply naturally in $replyLang. Do NOT output JSON — reply in plain natural text.$memoryNote$toneNote"
                     val chatPrompt = buildString {
                         if (conversationSummary.isNotBlank()) {
                             append("Previous Conversation:\n")

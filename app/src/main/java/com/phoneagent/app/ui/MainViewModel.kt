@@ -62,6 +62,7 @@ class MainViewModel @Inject constructor(
     val trace: StateFlow<List<TraceItem>> = orchestrator.trace
     val conversation: StateFlow<List<ChatMessage>> = orchestrator.conversation
     val allChatMessages: StateFlow<List<com.phoneagent.app.data.ChatMessageEntity>> = orchestrator.allChatMessages
+    val bookmarkedMessages: StateFlow<List<com.phoneagent.app.data.ChatMessageEntity>> = orchestrator.bookmarkedMessages
     val streamingReply: StateFlow<String> = orchestrator.streamingReply
     val lastResult: StateFlow<String> = orchestrator.lastResult
     val lastWorkflowDraft: StateFlow<WorkflowDraft?> = orchestrator.lastWorkflowDraft
@@ -160,6 +161,10 @@ class MainViewModel @Inject constructor(
     fun startDailyBriefing() {
         if (isRunning.value) return
         orchestrator.startDailyBriefing()
+    }
+
+    fun toggleMessageBookmark(messageId: Long, currentlyBookmarked: Boolean) {
+        orchestrator.toggleMessageBookmark(messageId, currentlyBookmarked)
     }
 
     fun attachFromUri(context: android.content.Context, uri: android.net.Uri) {
@@ -399,7 +404,7 @@ class MainViewModel @Inject constructor(
     val apkInstallState: StateFlow<com.phoneagent.app.system.ApkInstallState> =
         com.phoneagent.app.system.InAppApkInstaller.state
 
-    fun checkForAppUpdate(currentVersion: String = "5.0.0") {
+    fun checkForAppUpdate(currentVersion: String = "5.1.0") {
         if (_isCheckingUpdate.value) return
         viewModelScope.launch {
             _isCheckingUpdate.value = true

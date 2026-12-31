@@ -24,4 +24,7 @@ interface ChatMessageDao {
 
     @Query("DELETE FROM chat_messages WHERE threadId = :threadId AND id >= :fromMessageId")
     suspend fun deleteFromMessage(threadId: Long, fromMessageId: Long)
+
+    @Query("UPDATE chat_messages SET isBookmarked = :bookmarked WHERE id = :messageId")
+    suspend fun setBookmarked(messageId: Long, bookmarked: Boolean)
 }

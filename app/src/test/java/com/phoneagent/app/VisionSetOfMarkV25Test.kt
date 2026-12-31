@@ -199,6 +199,7 @@ class VisionSetOfMarkV25Test {
             override suspend fun clearAll() {}
             override suspend fun deleteByThread(threadId: Long) {}
             override suspend fun deleteFromMessage(threadId: Long, fromMessageId: Long) {}
+            override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
         }
         val router = mockk<HybridLlmRouter> {
             every { activeProvider(any(), true) } returns visionProvider

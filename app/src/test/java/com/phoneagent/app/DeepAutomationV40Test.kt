@@ -132,6 +132,7 @@ class DeepAutomationV40Test {
                 override suspend fun clearAll() {}
                 override suspend fun deleteByThread(threadId: Long) {}
                 override suspend fun deleteFromMessage(threadId: Long, fromMessageId: Long) {}
+                override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
             },
             savedWorkflowDao = mockk<SavedWorkflowDao>(relaxed = true),
             systemActions = systemActions,

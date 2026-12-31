@@ -68,6 +68,7 @@ class ChatProductivityV45Test {
             items.removeAll { it.threadId == threadId && it.id >= fromMessageId }
             state.value = items.toList()
         }
+        override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
     }
 
     @Test

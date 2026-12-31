@@ -199,6 +199,7 @@ class VoiceBriefingAndLocalSlmV47Test {
                 stored.removeAll { it.threadId == threadId && it.id >= fromMessageId }
                 flow.value = stored.toList()
             }
+            override suspend fun setBookmarked(messageId: Long, bookmarked: Boolean) {}
         }
 
         val fakeProvider = mockk<LlmProvider>()
