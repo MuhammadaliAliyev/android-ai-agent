@@ -3,6 +3,7 @@ package com.phoneagent.app
 import android.app.Application
 import com.phoneagent.app.data.PhoneAgentDatabase
 import com.phoneagent.app.data.StorageHygieneManager
+import com.phoneagent.app.system.InAppApkInstaller
 import com.phoneagent.app.system.LiveWebTools
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,7 @@ class PhoneAgentApp : Application() {
     override fun onCreate() {
         super.onCreate()
         LiveWebTools.httpClient = okHttpClient
+        InAppApkInstaller.httpClient = okHttpClient
         // Automatic background storage hygiene so app data never grows unbounded
         appScope.launch {
             StorageHygieneManager.cleanStaleTempFiles(this@PhoneAgentApp)

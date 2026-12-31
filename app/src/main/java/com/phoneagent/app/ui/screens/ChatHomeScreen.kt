@@ -684,7 +684,7 @@ fun ChatHomeScreen(
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
                     !activeThreadTitle.isNullOrBlank() && chatThreads.size > 1 -> "💬 $activeThreadTitle"
-                    else -> if (isUz) "v4.7 • Ovozli Suhbat & Kunlik Xulosa" else "v4.7 • Hands-Free Voice & Briefing"
+                    else -> if (isUz) "v4.8 • Tezkor, Barqaror & Aqlli" else "v4.8 • Fast, Reliable & Smart"
                 }
                 Text(
                     text = subtitle,
@@ -950,6 +950,8 @@ fun ChatHomeScreen(
                             isSpeaking = isSpeaking,
                             isCopied = copiedMsgId == msg.id,
                             isRunning = isRunning,
+                            hasBackupApi = settings.fallbackApiKey.isNotBlank(),
+                            hasLocalModel = settings.localModelPath.isNotBlank(),
                             onCopy = {
                                 copyToDeviceClipboard(context, msg.text)
                                 copiedMsgId = msg.id
@@ -970,7 +972,24 @@ fun ChatHomeScreen(
                                     chooserTitle = if (isUz) "Javobni ulashish" else "Share reply"
                                 )
                             },
-                            onRegenerate = { vm.regenerateAssistantMessage(msg.id) }
+                            onRegenerate = { vm.regenerateAssistantMessage(msg.id) },
+                            onRecoveryAction = { action ->
+                                when (action) {
+                                    com.phoneagent.app.data.ErrorRecoveryAction.RETRY_MESSAGE -> {
+                                        vm.regenerateAssistantMessage(msg.id)
+                                    }
+                                    com.phoneagent.app.data.ErrorRecoveryAction.OPEN_API_SETTINGS -> {
+                                        onNavigateToTab(2)
+                                    }
+                                    com.phoneagent.app.data.ErrorRecoveryAction.OPEN_PERMISSIONS -> {
+                                        onNavigateToTab(1)
+                                    }
+                                    com.phoneagent.app.data.ErrorRecoveryAction.SWITCH_TO_BACKUP -> {
+                                        val note = vm.switchToBackupOrLocalProvider()
+                                        Toast.makeText(context, note, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
                         )
                     }
 

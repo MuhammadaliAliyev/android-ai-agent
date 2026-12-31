@@ -382,7 +382,10 @@ class MainViewModel @Inject constructor(
     private val _updateCheckError = MutableStateFlow<String?>(null)
     val updateCheckError: StateFlow<String?> = _updateCheckError
 
-    fun checkForAppUpdate(currentVersion: String = "4.7.0") {
+    val apkInstallState: StateFlow<com.phoneagent.app.system.ApkInstallState> =
+        com.phoneagent.app.system.InAppApkInstaller.state
+
+    fun checkForAppUpdate(currentVersion: String = "4.8.0") {
         if (_isCheckingUpdate.value) return
         viewModelScope.launch {
             _isCheckingUpdate.value = true
@@ -393,6 +396,71 @@ class MainViewModel @Inject constructor(
             )
             _isCheckingUpdate.value = false
         }
+    }
+
+    fun downloadAndInstallUpdateApk(
+        context: android.content.Context,
+        url: String,
+        onInstallResult: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = com.phoneagent.app.system.InAppApkInstaller.downloadApk(context, url)
+            res.fold(
+                onSuccess = { file ->
+                    onInstallResult(com.phoneagent.app.system.InAppApkInstaller.launchSystemInstaller(context, file))
+                },
+                onFailure = { err -> onInstallResult(Result.failure(err)) }
+            )
+        }
+    }
+
+    fun stageAndInstallLocalApk(
+        context: android.content.Context,
+        uri: android.net.Uri,
+        onInstallResult: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = com.phoneagent.app.system.InAppApkInstaller.stageLocalApkUri(context, uri)
+            res.fold(
+                onSuccess = { file ->
+                    onInstallResult(com.phoneagent.app.system.InAppApkInstaller.launchSystemInstaller(context, file))
+                },
+                onFailure = { err -> onInstallResult(Result.failure(err)) }
+            )
+        }
+    }
+
+    fun resetApkInstallState() = com.phoneagent.app.system.InAppApkInstaller.resetState()
+
+    /**
+     * 1-tap error recovery helper: swaps to configured backup Cloud API if present,
+     * otherwise switches to Local SLM if a local model file is configured.
+     */
+    fun switchToBackupOrLocalProvider(): String {
+        val cfg = settingsRepo.settings.value
+        val isUz = cfg.language == "uz"
+        if (cfg.fallbackApiKey.isNotBlank()) {
+            settingsRepo.update { cur ->
+                cur.copy(
+                    aiMode = AiMode.CLOUD_API,
+                    cloudProvider = cur.fallbackProvider,
+                    apiKey = cur.fallbackApiKey,
+                    baseUrl = cur.fallbackBaseUrl,
+                    cloudModelName = cur.fallbackModelName,
+                    fallbackProvider = cur.cloudProvider,
+                    fallbackApiKey = cur.apiKey,
+                    fallbackBaseUrl = cur.baseUrl,
+                    fallbackModelName = cur.cloudModelName
+                )
+            }
+            return if (isUz) "🔄 Zaxira API provayderiga o'tildi (${cfg.fallbackModelName})"
+            else "🔄 Switched to backup API (${cfg.fallbackModelName})"
+        }
+        if (cfg.localModelPath.isNotBlank() && java.io.File(cfg.localModelPath).exists()) {
+            settingsRepo.update { it.copy(aiMode = AiMode.LOCAL) }
+            return if (isUz) "📱 Lokal SLM rejimiga o'tildi" else "📱 Switched to Local SLM mode"
+        }
+        return if (isUz) "Zaxira provayder sozlanmagan" else "No backup provider configured"
     }
 
     fun exportFullBackupJson(): String = com.phoneagent.app.data.FullBackupCodec.exportAll(

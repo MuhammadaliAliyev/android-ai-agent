@@ -148,8 +148,8 @@ internal fun EmptyAssistantWelcome(
         ) {
             Column(Modifier.padding(16.dp)) {
                 Text(
-                    text = if (isUz) "Salom! Men PhoneAgent AI v4.7 yordamchisiman ✦"
-                    else "Hello! I'm PhoneAgent AI v4.7 ✦",
+                    text = if (isUz) "Salom! Men PhoneAgent AI v4.8 yordamchisiman ✦"
+                    else "Hello! I'm PhoneAgent AI v4.8 ✦",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -486,6 +486,7 @@ internal fun QuickTuningSheetContent(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatMessageBubble(
     msg: ChatMessage,
@@ -493,12 +494,15 @@ internal fun ChatMessageBubble(
     isSpeaking: Boolean,
     isCopied: Boolean,
     isRunning: Boolean = false,
+    hasBackupApi: Boolean = false,
+    hasLocalModel: Boolean = false,
     onCopy: () -> Unit,
     onEditToInput: () -> Unit,
     onSpeak: () -> Unit,
     onRetry: () -> Unit,
     onShare: () -> Unit = {},
-    onRegenerate: () -> Unit = {}
+    onRegenerate: () -> Unit = {},
+    onRecoveryAction: (com.phoneagent.app.data.ErrorRecoveryAction) -> Unit = {}
 ) {
     val align = if (msg.isUser) Alignment.End else Alignment.Start
     val bgColor = when {
@@ -539,6 +543,54 @@ internal fun ChatMessageBubble(
                         text = msg.text,
                         textColor = textColor
                     )
+                    if (msg.isError && msg.id > 0L) {
+                        val diagnosis = remember(msg.text, isUz, hasBackupApi, hasLocalModel) {
+                            com.phoneagent.app.data.ErrorRecoveryHelper.diagnose(
+                                rawError = msg.text,
+                                isUz = isUz,
+                                hasBackupApi = hasBackupApi,
+                                hasLocalModel = hasLocalModel
+                            )
+                        }
+                        val preferLocal = !hasBackupApi && hasLocalModel
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "💡 ${diagnosis.summary}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = textColor,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            AssistChip(
+                                onClick = { onRecoveryAction(diagnosis.primaryAction) },
+                                enabled = !isRunning || diagnosis.primaryAction != com.phoneagent.app.data.ErrorRecoveryAction.RETRY_MESSAGE,
+                                label = {
+                                    Text(
+                                        text = diagnosis.actionLabel(diagnosis.primaryAction, isUz, preferLocal),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                modifier = Modifier.testTag("error_recovery_primary_${msg.id}")
+                            )
+                            diagnosis.secondaryAction?.let { sec ->
+                                AssistChip(
+                                    onClick = { onRecoveryAction(sec) },
+                                    enabled = !isRunning || sec != com.phoneagent.app.data.ErrorRecoveryAction.RETRY_MESSAGE,
+                                    label = {
+                                        Text(
+                                            text = diagnosis.actionLabel(sec, isUz, preferLocal),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("error_recovery_secondary_${msg.id}")
+                                )
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(

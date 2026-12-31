@@ -157,6 +157,27 @@ fun SettingsScreen(vm: MainViewModel) {
         }
     }
 
+    val apkInstallState by vm.apkInstallState.collectAsState()
+    var apkInstallFeedback by remember { mutableStateOf<String?>(null) }
+
+    val apkFilePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            apkInstallFeedback = null
+            vm.stageAndInstallLocalApk(context, uri) { res ->
+                res.onFailure { err ->
+                    apkInstallFeedback = if (err.message == "ALLOW_INSTALL_PERMISSION_REQUIRED") {
+                        if (isUz) "O'rnatish ruxsatini yoqib, tugmani yana bir bor bosing."
+                        else "Enable Install Unknown Apps permission, then tap again."
+                    } else {
+                        "✕ ${err.message}"
+                    }
+                }
+            }
+        }
+    }
+
     val modelFilePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -1330,30 +1351,102 @@ fun SettingsScreen(vm: MainViewModel) {
             }
         }
 
-        // In-App GitHub Releases Update Checker Card (v4.2)
+        // In-App Updates & FileProvider APK Installer Card (v4.8)
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = if (isUz) "Ilova Yangilanishlari (GitHub Releases)" else "App Updates (GitHub Releases)",
+                    text = if (isUz) "Ilova Yangilanishlari va O'rnatish" else "App Updates & Installer",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
-                Button(
-                    onClick = { vm.checkForAppUpdate("4.7.0") },
-                    enabled = !isCheckingUpdate,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("check_updates_button")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (isCheckingUpdate) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { vm.checkForAppUpdate("4.8.0") },
+                        enabled = !isCheckingUpdate,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("check_updates_button")
+                    ) {
+                        if (isCheckingUpdate) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(if (isUz) "Tekshirish" else "Check")
                     }
-                    Text(if (isUz) "Yangilanishni tekshirish" else "Check for Updates")
+                    OutlinedButton(
+                        onClick = {
+                            apkFilePicker.launch(arrayOf(com.phoneagent.app.system.InAppApkInstaller.APK_MIME_TYPE))
+                        },
+                        enabled = apkInstallState !is com.phoneagent.app.system.ApkInstallState.Downloading,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("install_local_apk_button")
+                    ) {
+                        Text(if (isUz) "APK'dan o'rnatish" else "Install APK")
+                    }
+                }
+
+                when (val st = apkInstallState) {
+                    is com.phoneagent.app.system.ApkInstallState.Downloading -> {
+                        val sizeText = if (st.totalBytes > 0L) {
+                            "${com.phoneagent.app.data.StorageHygieneManager.formatBytes(st.downloadedBytes)} / ${com.phoneagent.app.data.StorageHygieneManager.formatBytes(st.totalBytes)}"
+                        } else {
+                            com.phoneagent.app.data.StorageHygieneManager.formatBytes(st.downloadedBytes)
+                        }
+                        Text(
+                            text = if (isUz) "APK yuklanmoqda: $sizeText" else "Downloading APK: $sizeText",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        if (st.progress >= 0f) {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { st.progress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                    is com.phoneagent.app.system.ApkInstallState.Ready -> {
+                        FilledTonalButton(
+                            onClick = {
+                                val res = com.phoneagent.app.system.InAppApkInstaller.launchSystemInstaller(context, st.apkFile)
+                                res.onFailure { err ->
+                                    apkInstallFeedback = if (err.message == "ALLOW_INSTALL_PERMISSION_REQUIRED") {
+                                        if (isUz) "O'rnatish ruxsatini yoqib, tugmani yana bir bor bosing."
+                                        else "Enable Install Unknown Apps permission, then tap again."
+                                    } else {
+                                        "✕ ${err.message}"
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (isUz) "📦 Tayyor APK'ni o'rnatish" else "📦 Install Ready APK")
+                        }
+                    }
+                    is com.phoneagent.app.system.ApkInstallState.Failed -> {
+                        Text(
+                            text = "✕ ${st.message}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    com.phoneagent.app.system.ApkInstallState.Idle -> Unit
+                }
+
+                apkInstallFeedback?.let { fb ->
+                    Text(
+                        text = fb,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (fb.startsWith("✕")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    )
                 }
 
                 updateCheckResult?.let { res ->
@@ -1366,18 +1459,40 @@ fun SettingsScreen(vm: MainViewModel) {
                             fontWeight = FontWeight.SemiBold
                         )
                         if (res.downloadUrl.isNotBlank()) {
+                            val canDirectInstall = com.phoneagent.app.system.InAppApkInstaller.isAllowedApkDownloadUrl(res.downloadUrl)
                             FilledTonalButton(
                                 onClick = {
-                                    runCatching {
-                                        val intent = android.content.Intent(
-                                            android.content.Intent.ACTION_VIEW,
-                                            Uri.parse(res.downloadUrl)
-                                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        context.startActivity(intent)
+                                    if (canDirectInstall) {
+                                        apkInstallFeedback = null
+                                        vm.downloadAndInstallUpdateApk(context, res.downloadUrl) { installRes ->
+                                            installRes.onFailure { err ->
+                                                apkInstallFeedback = if (err.message == "ALLOW_INSTALL_PERMISSION_REQUIRED") {
+                                                    if (isUz) "O'rnatish ruxsatini yoqib, tugmani yana bir bor bosing."
+                                                    else "Enable Install Unknown Apps permission, then tap again."
+                                                } else {
+                                                    "✕ ${err.message}"
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        runCatching {
+                                            val intent = android.content.Intent(
+                                                android.content.Intent.ACTION_VIEW,
+                                                Uri.parse(res.downloadUrl)
+                                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            context.startActivity(intent)
+                                        }
                                     }
-                                }
+                                },
+                                enabled = apkInstallState !is com.phoneagent.app.system.ApkInstallState.Downloading
                             ) {
-                                Text(if (isUz) "Yuklab olish" else "Download Update")
+                                Text(
+                                    if (canDirectInstall) {
+                                        if (isUz) "⬇ Yuklab o'rnatish" else "⬇ Download & Install"
+                                    } else {
+                                        if (isUz) "Reliz sahifasini ochish" else "Open Release Page"
+                                    }
+                                )
                             }
                         }
                     } else {
@@ -1402,7 +1517,7 @@ fun SettingsScreen(vm: MainViewModel) {
         }
 
         Text(
-            text = "PhoneAgent AI v4.7.0",
+            text = "PhoneAgent AI v4.8.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)
