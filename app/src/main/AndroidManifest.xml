@@ -143,6 +143,10 @@
             android:permission="android.permission.BIND_VOICE_INTERACTION" />
 
         <receiver
+            android:name=".workflow.TaskReminderReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".system.PhoneAgentWidgetProvider"
             android:exported="true">
             <intent-filter>

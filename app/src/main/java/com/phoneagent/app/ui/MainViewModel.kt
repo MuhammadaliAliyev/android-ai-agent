@@ -218,6 +218,10 @@ class MainViewModel @Inject constructor(
         settingsRepo.toggleSmartTask(id)
     }
 
+    fun setSmartTaskDue(id: Long, dueAt: Long) {
+        settingsRepo.setSmartTaskDue(id, dueAt)
+    }
+
     fun deleteSmartTask(id: Long) {
         settingsRepo.deleteSmartTask(id)
     }
@@ -535,7 +539,7 @@ class MainViewModel @Inject constructor(
     val apkInstallState: StateFlow<com.phoneagent.app.system.ApkInstallState> =
         com.phoneagent.app.system.InAppApkInstaller.state
 
-    fun checkForAppUpdate(currentVersion: String = "6.1.0") {
+    fun checkForAppUpdate(currentVersion: String = "6.2.0") {
         if (_isCheckingUpdate.value) return
         viewModelScope.launch {
             _isCheckingUpdate.value = true

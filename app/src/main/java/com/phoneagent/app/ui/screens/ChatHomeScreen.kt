@@ -501,6 +501,10 @@ fun ChatHomeScreen(
         }
     }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
     val executeSlashAction: (com.phoneagent.app.data.SlashCommandId) -> Unit = { cmdId ->
         HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
         when (cmdId) {
@@ -937,13 +941,35 @@ fun ChatHomeScreen(
                 },
                 onToggleTask = { id ->
                     HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                    val wasOpen = smartTasks.firstOrNull { it.id == id }?.isDone == false
                     vm.toggleSmartTask(id)
+                    if (wasOpen) com.phoneagent.app.workflow.TaskReminderScheduler.cancel(context, id)
                 },
                 onDeleteTask = { id ->
                     vm.deleteSmartTask(id)
+                    com.phoneagent.app.workflow.TaskReminderScheduler.cancel(context, id)
                 },
                 onClearCompleted = {
                     vm.clearCompletedSmartTasks()
+                },
+                onSetReminder = { id, dueAt ->
+                    HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                    vm.setSmartTaskDue(id, dueAt)
+                    com.phoneagent.app.workflow.TaskReminderScheduler.schedule(context, id, dueAt)
+                    if (dueAt > 0L) {
+                        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                            androidx.core.content.ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.POST_NOTIFICATIONS
+                            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                        ) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        Toast.makeText(
+                            context,
+                            "⏰ " + com.phoneagent.app.data.TaskReminderHelper.formatDueLabel(dueAt, isUz = isUz),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             )
         }
@@ -1143,7 +1169,7 @@ fun ChatHomeScreen(
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
                     !activeThreadTitle.isNullOrBlank() && chatThreads.size > 1 -> "💬 $activeThreadTitle"
-                    else -> if (isUz) "v6.1 • Qidiruv, Sana & Aqlli Tugmalar" else "v6.1 • In-Chat Find, Dates & Actions"
+                    else -> if (isUz) "v6.2 • Vazifa Eslatmalari & Qidiruv" else "v6.2 • Task Reminders & Find"
                 }
                 Text(
                     text = subtitle,

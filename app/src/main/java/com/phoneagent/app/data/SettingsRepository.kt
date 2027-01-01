@@ -59,7 +59,8 @@ data class SmartTaskItem(
     val title: String,
     val isDone: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
-    val sourceThreadId: Long = 1L
+    val sourceThreadId: Long = 1L,
+    val dueAt: Long = 0L
 )
 
 @Serializable
@@ -476,6 +477,19 @@ class SettingsRepository(
         persistSmartTasks(updated)
     }
 
+    fun markSmartTaskDone(id: Long) {
+        persistSmartTasks(_smartTasks.value.map { item ->
+            if (item.id == id) item.copy(isDone = true) else item
+        })
+    }
+
+    /** Sets (dueAt > 0) or clears (dueAt = 0) the reminder time for a task. */
+    fun setSmartTaskDue(id: Long, dueAt: Long) {
+        persistSmartTasks(_smartTasks.value.map { item ->
+            if (item.id == id) item.copy(dueAt = dueAt.coerceAtLeast(0L)) else item
+        })
+    }
+
     fun deleteSmartTask(id: Long) {
         persistSmartTasks(_smartTasks.value.filterNot { it.id == id })
     }
@@ -500,7 +514,8 @@ class SettingsRepository(
                         title = clean,
                         isDone = incoming.isDone,
                         createdAt = incoming.createdAt,
-                        sourceThreadId = incoming.sourceThreadId
+                        sourceThreadId = incoming.sourceThreadId,
+                        dueAt = incoming.dueAt
                     )
                 )
                 added++

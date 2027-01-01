@@ -53,6 +53,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.foundation.layout.Box as ReminderBox
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -1270,9 +1275,11 @@ internal fun SmartTasksSheetContent(
     onAddTask: (String) -> Unit,
     onToggleTask: (Long) -> Unit,
     onDeleteTask: (Long) -> Unit,
-    onClearCompleted: () -> Unit
+    onClearCompleted: () -> Unit,
+    onSetReminder: (Long, Long) -> Unit = { _, _ -> }
 ) {
     var newTaskInput by rememberSaveable { mutableStateOf("") }
+    var reminderMenuTaskId by remember { mutableStateOf<Long?>(null) }
     val pendingCount = tasks.count { !it.isDone }
     val doneCount = tasks.count { it.isDone }
 
@@ -1384,19 +1391,87 @@ internal fun SmartTasksSheetContent(
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = task.title,
-                                style = if (task.isDone) {
-                                    MaterialTheme.typography.bodyMedium.copy(
-                                        textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = task.title,
+                                    style = if (task.isDone) {
+                                        MaterialTheme.typography.bodyMedium.copy(
+                                            textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough
+                                        )
+                                    } else {
+                                        MaterialTheme.typography.bodyMedium
+                                    },
+                                    color = if (task.isDone) MaterialTheme.colorScheme.onSurfaceVariant
+                                    else MaterialTheme.colorScheme.onSurface
+                                )
+                                if (task.dueAt > 0L && !task.isDone) {
+                                    val overdue = com.phoneagent.app.data.TaskReminderHelper.isOverdue(task)
+                                    Text(
+                                        text = "⏰ " + com.phoneagent.app.data.TaskReminderHelper
+                                            .formatDueLabel(task.dueAt, isUz = isUz) +
+                                            if (overdue) (if (isUz) " • muddati o'tdi" else " • overdue") else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (overdue) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.testTag("task_due_label_${task.id}")
                                     )
-                                } else {
-                                    MaterialTheme.typography.bodyMedium
-                                },
-                                color = if (task.isDone) MaterialTheme.colorScheme.onSurfaceVariant
-                                else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
+                                }
+                            }
+                            if (!task.isDone) {
+                                ReminderBox {
+                                    IconButton(
+                                        onClick = { reminderMenuTaskId = task.id },
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .testTag("task_reminder_button_${task.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (task.dueAt > 0L) Icons.Default.NotificationsActive
+                                            else Icons.Default.Notifications,
+                                            contentDescription = if (isUz) "Eslatma" else "Reminder",
+                                            tint = if (task.dueAt > 0L) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = reminderMenuTaskId == task.id,
+                                        onDismissRequest = { reminderMenuTaskId = null }
+                                    ) {
+                                        val presets = listOf(
+                                            com.phoneagent.app.data.ReminderPreset.IN_1_HOUR to
+                                                (if (isUz) "⏱ 1 soatdan keyin" else "⏱ In 1 hour"),
+                                            com.phoneagent.app.data.ReminderPreset.TONIGHT_20 to
+                                                (if (isUz) "🌙 Bugun kechqurun 20:00" else "🌙 Tonight 20:00"),
+                                            com.phoneagent.app.data.ReminderPreset.TOMORROW_09 to
+                                                (if (isUz) "🌅 Ertaga 09:00" else "🌅 Tomorrow 09:00")
+                                        )
+                                        presets.forEach { (preset, label) ->
+                                            DropdownMenuItem(
+                                                text = { Text(label) },
+                                                onClick = {
+                                                    reminderMenuTaskId = null
+                                                    onSetReminder(
+                                                        task.id,
+                                                        com.phoneagent.app.data.TaskReminderHelper.computePresetDue(preset)
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("reminder_${preset.name}_${task.id}")
+                                            )
+                                        }
+                                        if (task.dueAt > 0L) {
+                                            DropdownMenuItem(
+                                                text = { Text(if (isUz) "🚫 Eslatmani olib tashlash" else "🚫 Remove reminder") },
+                                                onClick = {
+                                                    reminderMenuTaskId = null
+                                                    onSetReminder(task.id, 0L)
+                                                },
+                                                modifier = Modifier.testTag("reminder_clear_${task.id}")
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             IconButton(
                                 onClick = { onDeleteTask(task.id) },
                                 modifier = Modifier.size(28.dp)
