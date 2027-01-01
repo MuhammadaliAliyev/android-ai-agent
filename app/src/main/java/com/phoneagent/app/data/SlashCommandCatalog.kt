@@ -12,6 +12,7 @@ enum class SlashCommandId {
     SUMMARIZE,
     CODE,
     CALCULATE,
+    FIND_IN_CHAT,
     CLEAR_CHAT
 }
 
@@ -151,6 +152,18 @@ object SlashCommandCatalog {
             hintUz = "/hisob 15% of 240000",
             hintEn = "/calc 15% of 240000",
             expectsArgument = true
+        ),
+        SlashCommandSpec(
+            id = SlashCommandId.FIND_IN_CHAT,
+            primaryUz = "/qidir",
+            primaryEn = "/find",
+            aliases = listOf("/search", "/top"),
+            icon = "🔍",
+            titleUz = "Chat ichidan qidirish",
+            titleEn = "Find in Chat",
+            hintUz = "Faol suhbatdagi so'zlarni tezkor topish",
+            hintEn = "Jump to matching messages in this chat",
+            expectsArgument = false
         ),
         SlashCommandSpec(
             id = SlashCommandId.CLEAR_CHAT,

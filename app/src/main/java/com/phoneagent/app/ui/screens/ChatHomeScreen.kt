@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -60,6 +61,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
@@ -208,6 +210,9 @@ fun ChatHomeScreen(
     var showQuickTuningSheet by remember { mutableStateOf(false) }
     var showThreadsMemorySheet by remember { mutableStateOf(false) }
     var showChatSearchSheet by remember { mutableStateOf(false) }
+    var showInChatSearch by remember { mutableStateOf(false) }
+    var inChatSearchQuery by remember { mutableStateOf("") }
+    var inChatSearchCursor by remember { mutableIntStateOf(0) }
     var showBookmarksSheet by remember { mutableStateOf(false) }
     var showSmartTasksSheet by remember { mutableStateOf(false) }
     var showChatStatsDialog by remember { mutableStateOf(false) }
@@ -344,7 +349,51 @@ fun ChatHomeScreen(
         derivedStateOf { listState.canScrollForward && conversation.size > 2 }
     }
 
+    val inChatSearchMatches = remember(conversation, showInChatSearch, inChatSearchQuery) {
+        if (showInChatSearch) {
+            com.phoneagent.app.data.ChatEnhancementsHelper.findMatchingMessageIndices(
+                messages = conversation,
+                rawQuery = inChatSearchQuery
+            )
+        } else {
+            emptyList()
+        }
+    }
+    val safeSearchCursor = if (inChatSearchMatches.isEmpty()) {
+        0
+    } else {
+        inChatSearchCursor.coerceIn(0, inChatSearchMatches.lastIndex)
+    }
+    val activeSearchMatchId = inChatSearchMatches.getOrNull(safeSearchCursor)
+        ?.let { conversation.getOrNull(it)?.id }
+
+    LaunchedEffect(activeThreadId) {
+        if (showInChatSearch) {
+            showInChatSearch = false
+            inChatSearchQuery = ""
+            inChatSearchCursor = 0
+        }
+    }
+
+    LaunchedEffect(showInChatSearch, inChatSearchQuery, inChatSearchMatches.size) {
+        if (showInChatSearch && inChatSearchMatches.isNotEmpty()) {
+            inChatSearchCursor = inChatSearchMatches.lastIndex
+        } else if (inChatSearchMatches.isEmpty()) {
+            inChatSearchCursor = 0
+        }
+    }
+
+    LaunchedEffect(showInChatSearch, activeSearchMatchId, safeSearchCursor) {
+        if (showInChatSearch && inChatSearchMatches.isNotEmpty()) {
+            val targetIdx = inChatSearchMatches.getOrNull(safeSearchCursor)
+            if (targetIdx != null && targetIdx in conversation.indices) {
+                listState.animateScrollToItem(targetIdx)
+            }
+        }
+    }
+
     LaunchedEffect(conversation.size, actionTrace.size, isRunning) {
+        if (showInChatSearch && inChatSearchQuery.isNotBlank()) return@LaunchedEffect
         val totalItems = conversation.size + (if (hasActionTrace || isRunning) 1 else 0)
         if (totalItems > 0) {
             listState.animateScrollToItem(totalItems - 1)
@@ -481,6 +530,11 @@ fun ChatHomeScreen(
             }
             com.phoneagent.app.data.SlashCommandId.SCREEN_QA -> {
                 if (!isRunning) vm.startScreenQa()
+            }
+            com.phoneagent.app.data.SlashCommandId.FIND_IN_CHAT -> {
+                showInChatSearch = true
+                inChatSearchQuery = ""
+                inChatSearchCursor = 0
             }
             com.phoneagent.app.data.SlashCommandId.CLEAR_CHAT -> {
                 if (conversation.isNotEmpty() && !isRunning) {
@@ -1089,7 +1143,7 @@ fun ChatHomeScreen(
                     isLiveMode -> if (isUz) "✨ Live ovozli suhbat faol" else "✨ Live voice active"
                     isRunning -> statusMessage
                     !activeThreadTitle.isNullOrBlank() && chatThreads.size > 1 -> "💬 $activeThreadTitle"
-                    else -> if (isUz) "v6.0 • Qulf, Zaxira 2.0 & 150+ Test" else "v6.0 • App Lock, Backup 2.0 & Pro"
+                    else -> if (isUz) "v6.1 • Qidiruv, Sana & Aqlli Tugmalar" else "v6.1 • In-Chat Find, Dates & Actions"
                 }
                 Text(
                     text = subtitle,
@@ -1100,16 +1154,30 @@ fun ChatHomeScreen(
                 )
             }
 
-            // 1-tap Cross-Thread Search (v4.5)
+            // 1-tap In-Chat Quick Find / Cross-Thread Search (v4.5 + v6.1)
             IconButton(
-                onClick = { showChatSearchSheet = true },
+                onClick = {
+                    if (conversation.isNotEmpty()) {
+                        if (showInChatSearch) {
+                            showInChatSearch = false
+                            inChatSearchQuery = ""
+                            inChatSearchCursor = 0
+                        } else {
+                            showInChatSearch = true
+                            inChatSearchCursor = 0
+                        }
+                    } else {
+                        showChatSearchSheet = true
+                    }
+                },
                 modifier = Modifier
                     .size(34.dp)
                     .testTag("chat_search_button")
             ) {
                 Icon(
                     Icons.Default.Search,
-                    contentDescription = if (isUz) "Suhbatlardan qidirish" else "Search chats",
+                    contentDescription = if (isUz) "Suhbatda qidirish" else "Find in chat",
+                    tint = if (showInChatSearch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -1457,6 +1525,136 @@ fun ChatHomeScreen(
             }
         }
 
+        // Compact In-Chat Quick Find Bar (v6.1)
+        if (showInChatSearch) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                tonalElevation = 2.dp,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .testTag("in_chat_search_bar")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    OutlinedTextField(
+                        value = inChatSearchQuery,
+                        onValueChange = { inChatSearchQuery = it },
+                        singleLine = true,
+                        placeholder = {
+                            Text(
+                                text = if (isUz) "Chatda qidirish..." else "Find in chat...",
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("in_chat_search_input")
+                    )
+                    val countText = if (inChatSearchMatches.isEmpty()) {
+                        "0/0"
+                    } else {
+                        "${safeSearchCursor + 1}/${inChatSearchMatches.size}"
+                    }
+                    Text(
+                        text = countText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (inChatSearchMatches.isNotEmpty()) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .testTag("in_chat_search_count")
+                    )
+                    IconButton(
+                        onClick = {
+                            if (inChatSearchMatches.isNotEmpty()) {
+                                inChatSearchCursor = if (safeSearchCursor > 0) {
+                                    safeSearchCursor - 1
+                                } else {
+                                    inChatSearchMatches.lastIndex
+                                }
+                            }
+                        },
+                        enabled = inChatSearchMatches.size > 1,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .testTag("in_chat_search_prev")
+                    ) {
+                        Icon(
+                            Icons.Default.KeyboardArrowUp,
+                            contentDescription = if (isUz) "Oldingi topilma" else "Previous match",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            if (inChatSearchMatches.isNotEmpty()) {
+                                inChatSearchCursor = if (safeSearchCursor < inChatSearchMatches.lastIndex) {
+                                    safeSearchCursor + 1
+                                } else {
+                                    0
+                                }
+                            }
+                        },
+                        enabled = inChatSearchMatches.size > 1,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .testTag("in_chat_search_next")
+                    ) {
+                        Icon(
+                            Icons.Default.KeyboardArrowDown,
+                            contentDescription = if (isUz) "Keyingi topilma" else "Next match",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            showInChatSearch = false
+                            inChatSearchQuery = ""
+                            inChatSearchCursor = 0
+                            showChatSearchSheet = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.testTag("in_chat_search_all_threads")
+                    ) {
+                        Text(
+                            text = if (isUz) "Barchasi" else "All",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            showInChatSearch = false
+                            inChatSearchQuery = ""
+                            inChatSearchCursor = 0
+                        },
+                        modifier = Modifier
+                            .size(28.dp)
+                            .testTag("in_chat_search_close")
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = if (isUz) "Yopish" else "Close",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         // Main Chat / Categorized Welcome Area
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (conversation.isEmpty() && !hasActionTrace && !isRunning) {
@@ -1480,81 +1678,100 @@ fun ChatHomeScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(vertical = 6.dp)
                 ) {
-                    items(conversation, key = { it.id }) { msg ->
-                        ChatMessageBubble(
-                            msg = msg,
-                            isUz = isUz,
-                            isSpeaking = isSpeaking,
-                            isCopied = copiedMsgId == msg.id,
-                            isRunning = isRunning,
-                            hasBackupApi = settings.fallbackApiKey.isNotBlank(),
-                            hasLocalModel = settings.localModelPath.isNotBlank(),
-                            fontScale = settings.chatFontScale.multiplier,
-                            onCopy = {
-                                lastDismissedClipboard = msg.text
-                                copyToDeviceClipboard(context, msg.text)
-                                copiedMsgId = msg.id
-                            },
-                            onEditToInput = {
-                                editingUserMessage = msg
-                                editingUserText = msg.text
-                            },
-                            onSpeak = {
-                                if (isSpeaking) vm.voiceManager.stopSpeaking()
-                                else vm.voiceManager.speak(msg.text, settings.language)
-                            },
-                            onRetry = { dispatchGoal(msg.text) },
-                            onShare = {
-                                shareTextWithIntent(
-                                    context = context,
-                                    text = msg.text,
-                                    chooserTitle = if (isUz) "Javobni ulashish" else "Share reply"
+                    itemsIndexed(conversation, key = { _, msg -> msg.id }) { idx, msg ->
+                        val showDateDivider = idx == 0 ||
+                            com.phoneagent.app.data.ChatEnhancementsHelper.dayKey(conversation[idx - 1].timestamp) !=
+                            com.phoneagent.app.data.ChatEnhancementsHelper.dayKey(msg.timestamp)
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            if (showDateDivider) {
+                                DateDividerPill(
+                                    label = com.phoneagent.app.data.ChatEnhancementsHelper.formatDayDividerLabel(
+                                        timestampMs = msg.timestamp,
+                                        isUz = isUz
+                                    ),
+                                    modifier = Modifier.testTag("date_divider_${msg.id}")
                                 )
-                            },
-                            onRegenerate = { vm.regenerateAssistantMessage(msg.id) },
-                            onToggleBookmark = {
-                                HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
-                                vm.toggleMessageBookmark(msg.id, msg.isBookmarked)
-                            },
-                            onQuote = {
-                                HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
-                                quotedMessage = msg
-                            },
-                            onToggleChecklistLine = { lineIdx ->
-                                HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
-                                vm.toggleMessageChecklistLine(msg.id, msg.text, lineIdx)
-                            },
-                            onSaveTasksToMyList = { titles ->
-                                HapticFeedbackHelper.performConfirm(view, settings.hapticFeedbackEnabled)
-                                val addedCount = vm.addSmartTasksBulk(titles)
-                                Toast.makeText(
-                                    context,
-                                    if (addedCount > 0) {
-                                        if (isUz) "✅ $addedCount ta vazifa saqlandi" else "✅ Saved $addedCount task(s)"
-                                    } else {
-                                        if (isUz) "Vazifalar allaqachon ro'yxatda bor" else "Tasks already in your list"
-                                    },
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            },
-                            onRecoveryAction = { action ->
-                                when (action) {
-                                    com.phoneagent.app.data.ErrorRecoveryAction.RETRY_MESSAGE -> {
-                                        vm.regenerateAssistantMessage(msg.id)
-                                    }
-                                    com.phoneagent.app.data.ErrorRecoveryAction.OPEN_API_SETTINGS -> {
-                                        onNavigateToTab(2)
-                                    }
-                                    com.phoneagent.app.data.ErrorRecoveryAction.OPEN_PERMISSIONS -> {
-                                        onNavigateToTab(1)
-                                    }
-                                    com.phoneagent.app.data.ErrorRecoveryAction.SWITCH_TO_BACKUP -> {
-                                        val note = vm.switchToBackupOrLocalProvider()
-                                        Toast.makeText(context, note, Toast.LENGTH_SHORT).show()
+                            }
+                            ChatMessageBubble(
+                                msg = msg,
+                                isUz = isUz,
+                                isSpeaking = isSpeaking,
+                                isCopied = copiedMsgId == msg.id,
+                                isRunning = isRunning,
+                                hasBackupApi = settings.fallbackApiKey.isNotBlank(),
+                                hasLocalModel = settings.localModelPath.isNotBlank(),
+                                fontScale = settings.chatFontScale.multiplier,
+                                isHighlightedSearchMatch = activeSearchMatchId == msg.id,
+                                onEntityAction = { entity ->
+                                    HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                                    launchEntityActionIntent(context, entity)
+                                },
+                                onCopy = {
+                                    lastDismissedClipboard = msg.text
+                                    copyToDeviceClipboard(context, msg.text)
+                                    copiedMsgId = msg.id
+                                },
+                                onEditToInput = {
+                                    editingUserMessage = msg
+                                    editingUserText = msg.text
+                                },
+                                onSpeak = {
+                                    if (isSpeaking) vm.voiceManager.stopSpeaking()
+                                    else vm.voiceManager.speak(msg.text, settings.language)
+                                },
+                                onRetry = { dispatchGoal(msg.text) },
+                                onShare = {
+                                    shareTextWithIntent(
+                                        context = context,
+                                        text = msg.text,
+                                        chooserTitle = if (isUz) "Javobni ulashish" else "Share reply"
+                                    )
+                                },
+                                onRegenerate = { vm.regenerateAssistantMessage(msg.id) },
+                                onToggleBookmark = {
+                                    HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                                    vm.toggleMessageBookmark(msg.id, msg.isBookmarked)
+                                },
+                                onQuote = {
+                                    HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                                    quotedMessage = msg
+                                },
+                                onToggleChecklistLine = { lineIdx ->
+                                    HapticFeedbackHelper.performTap(view, settings.hapticFeedbackEnabled)
+                                    vm.toggleMessageChecklistLine(msg.id, msg.text, lineIdx)
+                                },
+                                onSaveTasksToMyList = { titles ->
+                                    HapticFeedbackHelper.performConfirm(view, settings.hapticFeedbackEnabled)
+                                    val addedCount = vm.addSmartTasksBulk(titles)
+                                    Toast.makeText(
+                                        context,
+                                        if (addedCount > 0) {
+                                            if (isUz) "✅ $addedCount ta vazifa saqlandi" else "✅ Saved $addedCount task(s)"
+                                        } else {
+                                            if (isUz) "Vazifalar allaqachon ro'yxatda bor" else "Tasks already in your list"
+                                        },
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                onRecoveryAction = { action ->
+                                    when (action) {
+                                        com.phoneagent.app.data.ErrorRecoveryAction.RETRY_MESSAGE -> {
+                                            vm.regenerateAssistantMessage(msg.id)
+                                        }
+                                        com.phoneagent.app.data.ErrorRecoveryAction.OPEN_API_SETTINGS -> {
+                                            onNavigateToTab(2)
+                                        }
+                                        com.phoneagent.app.data.ErrorRecoveryAction.OPEN_PERMISSIONS -> {
+                                            onNavigateToTab(1)
+                                        }
+                                        com.phoneagent.app.data.ErrorRecoveryAction.SWITCH_TO_BACKUP -> {
+                                            val note = vm.switchToBackupOrLocalProvider()
+                                            Toast.makeText(context, note, Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
 
                     if (streamingReply.isNotBlank()) {

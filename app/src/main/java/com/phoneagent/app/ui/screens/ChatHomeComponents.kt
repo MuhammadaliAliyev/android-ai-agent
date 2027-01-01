@@ -582,6 +582,8 @@ internal fun ChatMessageBubble(
     onQuote: () -> Unit = {},
     onToggleChecklistLine: ((Int) -> Unit)? = null,
     onSaveTasksToMyList: (List<String>) -> Unit = {},
+    isHighlightedSearchMatch: Boolean = false,
+    onEntityAction: (com.phoneagent.app.data.MessageEntityAction) -> Unit = {},
     onRecoveryAction: (com.phoneagent.app.data.ErrorRecoveryAction) -> Unit = {}
 ) {
     val align = if (msg.isUser) Alignment.End else Alignment.Start
@@ -609,6 +611,9 @@ internal fun ChatMessageBubble(
     ) {
         Surface(
             color = bgColor,
+            border = if (isHighlightedSearchMatch) {
+                androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
+            } else null,
             shape = RoundedCornerShape(
                 topStart = 18.dp,
                 topEnd = 18.dp,
@@ -648,6 +653,31 @@ internal fun ChatMessageBubble(
                                 },
                                 modifier = Modifier.testTag("save_bubble_tasks_${msg.id}")
                             )
+                        }
+                        val entityActions = remember(msg.text, isUz) {
+                            com.phoneagent.app.data.ChatEnhancementsHelper.extractEntityActions(msg.text, isUz)
+                        }
+                        if (entityActions.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                entityActions.forEachIndexed { idx, entity ->
+                                    AssistChip(
+                                        onClick = { onEntityAction(entity) },
+                                        label = {
+                                            Text(
+                                                text = entity.label,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .height(28.dp)
+                                            .testTag("entity_action_${msg.id}_$idx")
+                                    )
+                                }
+                            }
                         }
                     }
                     if (msg.isError && msg.id > 0L) {
@@ -1404,5 +1434,60 @@ internal fun shareTextWithIntent(context: Context, text: String, chooserTitle: S
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(chooser)
+    }
+}
+
+@Composable
+internal fun DateDividerPill(
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+internal fun launchEntityActionIntent(
+    context: Context,
+    action: com.phoneagent.app.data.MessageEntityAction
+) {
+    runCatching {
+        val intent = when (action.kind) {
+            com.phoneagent.app.data.EntityActionKind.CALL -> Intent(
+                Intent.ACTION_DIAL,
+                android.net.Uri.parse("tel:${action.value}")
+            )
+            com.phoneagent.app.data.EntityActionKind.EMAIL -> Intent(
+                Intent.ACTION_SENDTO,
+                android.net.Uri.parse("mailto:${action.value}")
+            )
+            com.phoneagent.app.data.EntityActionKind.CALENDAR -> Intent(Intent.ACTION_INSERT).apply {
+                data = android.provider.CalendarContract.Events.CONTENT_URI
+                putExtra(android.provider.CalendarContract.Events.TITLE, action.value)
+            }
+            com.phoneagent.app.data.EntityActionKind.OPEN_URL -> Intent(
+                Intent.ACTION_VIEW,
+                android.net.Uri.parse(action.value)
+            )
+        }.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
     }
 }
