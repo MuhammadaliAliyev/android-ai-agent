@@ -23,3 +23,4 @@ captures/
 # Keystores and secrets
 *.jks
 *.keystore
+.kotlin/
