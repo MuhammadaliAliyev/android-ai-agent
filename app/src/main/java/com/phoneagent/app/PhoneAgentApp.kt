@@ -2,6 +2,8 @@ package com.phoneagent.app
 
 import android.app.Application
 import com.phoneagent.app.data.PhoneAgentDatabase
+import com.phoneagent.app.data.RoomDataMigrator
+import com.phoneagent.app.data.SettingsRepository
 import com.phoneagent.app.data.StorageHygieneManager
 import com.phoneagent.app.system.InAppApkInstaller
 import com.phoneagent.app.system.LiveWebTools
@@ -17,6 +19,7 @@ import javax.inject.Inject
 class PhoneAgentApp : Application() {
 
     @Inject lateinit var database: PhoneAgentDatabase
+    @Inject lateinit var settingsRepository: SettingsRepository
     @Inject lateinit var okHttpClient: OkHttpClient
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -25,10 +28,11 @@ class PhoneAgentApp : Application() {
         super.onCreate()
         LiveWebTools.httpClient = okHttpClient
         InAppApkInstaller.httpClient = okHttpClient
-        // Automatic background storage hygiene so app data never grows unbounded
+        // Automatic background storage hygiene + Room v7 structured data sync
         appScope.launch {
             StorageHygieneManager.cleanStaleTempFiles(this@PhoneAgentApp)
             StorageHygieneManager.pruneDatabaseIfNeeded(database)
         }
+        RoomDataMigrator.startContinuousSync(appScope, settingsRepository, database.appDataDao())
     }
 }

@@ -732,7 +732,7 @@ class SettingsRepository(
                     prefs.getString("theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name
                 )
             }.getOrDefault(ThemeMode.SYSTEM),
-            apiKey = prefs.getString("api_key", "") ?: "",
+            apiKey = KeystoreSecretCipher.decrypt(prefs.getString("api_key", "") ?: ""),
             baseUrl = prefs.getString("base_url", "https://openrouter.ai/api/v1") ?: "https://openrouter.ai/api/v1",
             cloudModelName = prefs.getString("cloud_model", "gemini-2.5-flash") ?: "gemini-2.5-flash",
             streamingChatEnabled = prefs.getBoolean("streaming_chat_enabled", true),
@@ -744,7 +744,7 @@ class SettingsRepository(
                         ?: CloudProviderType.OPENAI_COMPATIBLE.name
                 )
             }.getOrDefault(CloudProviderType.OPENAI_COMPATIBLE),
-            fallbackApiKey = prefs.getString("fallback_api_key", "") ?: "",
+            fallbackApiKey = KeystoreSecretCipher.decrypt(prefs.getString("fallback_api_key", "") ?: ""),
             fallbackBaseUrl = prefs.getString("fallback_base_url", "https://api.groq.com/openai/v1")
                 ?: "https://api.groq.com/openai/v1",
             fallbackModelName = prefs.getString("fallback_model_name", "llama-3.3-70b-versatile")
@@ -806,14 +806,14 @@ class SettingsRepository(
             .putFloat("tts_speed", updated.ttsSpeed)
             .putString("vision_mode", updated.visionMode.name)
             .putString("theme_mode", updated.themeMode.name)
-            .putString("api_key", updated.apiKey)
+            .putString("api_key", KeystoreSecretCipher.encrypt(updated.apiKey))
             .putString("base_url", updated.baseUrl)
             .putString("cloud_model", updated.cloudModelName)
             .putBoolean("streaming_chat_enabled", updated.streamingChatEnabled)
             .putBoolean("web_search_enabled", updated.webSearchEnabled)
             .putBoolean("fallback_enabled", updated.fallbackEnabled)
             .putString("fallback_provider", updated.fallbackProvider.name)
-            .putString("fallback_api_key", updated.fallbackApiKey)
+            .putString("fallback_api_key", KeystoreSecretCipher.encrypt(updated.fallbackApiKey))
             .putString("fallback_base_url", updated.fallbackBaseUrl)
             .putString("fallback_model_name", updated.fallbackModelName)
             .putString("local_model_path", updated.localModelPath)
@@ -850,8 +850,25 @@ class SettingsRepository(
     }
 
     companion object {
+        private const val PREFS_V2 = "phone_agent_prefs_v2"
+        private const val KEY_MIGRATED_FROM_LEGACY = "_migrated_from_legacy_v64"
+
+        /**
+         * Stores non-secret preferences in standard private SharedPreferences (fast, no
+         * EncryptedSharedPreferences ANR risk) while individual secrets (`api_key`,
+         * `fallback_api_key`) are encrypted via hardware-backed Android Keystore AES-256-GCM.
+         * Transparently migrates existing v6.3 `phone_agent_secure_prefs` data once.
+         */
         private fun createSecurePrefs(context: Context): SharedPreferences {
-            return try {
+            val target = context.getSharedPreferences(PREFS_V2, Context.MODE_PRIVATE)
+            if (!target.getBoolean(KEY_MIGRATED_FROM_LEGACY, false)) {
+                migrateFromLegacyPrefs(context, target)
+            }
+            return target
+        }
+
+        private fun migrateFromLegacyPrefs(context: Context, target: SharedPreferences) {
+            val legacy = runCatching {
                 val masterKey = MasterKey.Builder(context)
                     .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
                     .build()
@@ -862,9 +879,26 @@ class SettingsRepository(
                     EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                     EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
                 )
-            } catch (_: Exception) {
-                context.getSharedPreferences("phone_agent_fallback_prefs", Context.MODE_PRIVATE)
+            }.getOrNull() ?: context.getSharedPreferences("phone_agent_fallback_prefs", Context.MODE_PRIVATE)
+
+            val editor = target.edit()
+            runCatching {
+                legacy.all.forEach { (k, v) ->
+                    when (v) {
+                        is String -> {
+                            val outVal = if (k == "api_key" || k == "fallback_api_key") {
+                                KeystoreSecretCipher.encrypt(v)
+                            } else v
+                            editor.putString(k, outVal)
+                        }
+                        is Boolean -> editor.putBoolean(k, v)
+                        is Int -> editor.putInt(k, v)
+                        is Long -> editor.putLong(k, v)
+                        is Float -> editor.putFloat(k, v)
+                    }
+                }
             }
+            editor.putBoolean(KEY_MIGRATED_FROM_LEGACY, true).apply()
         }
     }
 }

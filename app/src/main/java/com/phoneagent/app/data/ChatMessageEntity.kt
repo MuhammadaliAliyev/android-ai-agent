@@ -1,9 +1,17 @@
 package com.phoneagent.app.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "chat_messages")
+@Entity(
+    tableName = "chat_messages",
+    indices = [
+        Index(value = ["threadId", "id"]),
+        Index(value = ["isBookmarked"]),
+        Index(value = ["timestamp"])
+    ]
+)
 data class ChatMessageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val isUser: Boolean,

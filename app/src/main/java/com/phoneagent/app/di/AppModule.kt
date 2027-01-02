@@ -3,6 +3,7 @@ package com.phoneagent.app.di
 import android.content.Context
 import androidx.room.Room
 import com.phoneagent.app.data.ActionLogDao
+import com.phoneagent.app.data.AppDataDao
 import com.phoneagent.app.data.ChatMessageDao
 import com.phoneagent.app.data.PhoneAgentDatabase
 import com.phoneagent.app.data.SavedWorkflowDao
@@ -28,7 +29,8 @@ object AppModule {
                 PhoneAgentDatabase.MIGRATION_2_3,
                 PhoneAgentDatabase.MIGRATION_3_4,
                 PhoneAgentDatabase.MIGRATION_4_5,
-                PhoneAgentDatabase.MIGRATION_5_6
+                PhoneAgentDatabase.MIGRATION_5_6,
+                PhoneAgentDatabase.MIGRATION_6_7
             )
             .build()
 
@@ -40,6 +42,9 @@ object AppModule {
 
     @Provides
     fun provideSavedWorkflowDao(db: PhoneAgentDatabase): SavedWorkflowDao = db.savedWorkflowDao()
+
+    @Provides
+    fun provideAppDataDao(db: PhoneAgentDatabase): AppDataDao = db.appDataDao()
 
     @Provides
     @Singleton
