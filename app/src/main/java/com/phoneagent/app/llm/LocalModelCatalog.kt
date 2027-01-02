@@ -67,6 +67,19 @@ object LocalModelCatalog {
             descriptionEn = "Compact high-quality model. Sign in on Hugging Face and download the .task file in browser.",
             infoUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT",
             requiresManualUrl = true
+        ),
+        LocalModelInfo(
+            id = "qwen25-3b-it",
+            name = "Qwen 2.5 3B Instruct (q8 • High Accuracy)",
+            family = "Qwen 2.5",
+            fileName = "Qwen2.5-3B-Instruct_multi-prefill-seq_q8_ekv1280.task",
+            sizeMb = 3100,
+            minRamMb = 8192,
+            descriptionUz = "8+ GB RAM smartfonlar uchun eng aniq oflayn model (murakkab suhbat, kod va JSON buyruqlar).",
+            descriptionEn = "Highest accuracy offline model for 8+ GB RAM phones (complex chat, coding & JSON).",
+            downloadUrl = "https://huggingface.co/litert-community/Qwen2.5-3B-Instruct/resolve/main/Qwen2.5-3B-Instruct_multi-prefill-seq_q8_ekv1280.task",
+            infoUrl = "https://huggingface.co/litert-community/Qwen2.5-3B-Instruct",
+            requiresManualUrl = false
         )
     )
 

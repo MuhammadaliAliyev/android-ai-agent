@@ -95,6 +95,21 @@ class CloudApiProvider @Inject constructor(
         systemPrompt: String,
         userPrompt: String,
         onPartialText: (String) -> Unit
+    ): Result<String> = streamMultimodalChatReply(
+        systemPrompt = systemPrompt,
+        userPrompt = userPrompt,
+        imageBase64Jpeg = null,
+        onPartialText = onPartialText
+    )
+
+    /**
+     * Multimodal SSE streaming (v7.0): streams replies token-by-token even when an image attachment is included.
+     */
+    suspend fun streamMultimodalChatReply(
+        systemPrompt: String,
+        userPrompt: String,
+        imageBase64Jpeg: String? = null,
+        onPartialText: (String) -> Unit
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val cfg = settingsRepo.settings.value
@@ -114,6 +129,7 @@ class CloudApiProvider @Inject constructor(
                     temperature = cfg.temperature,
                     systemPrompt = systemPrompt,
                     userPrompt = userPrompt,
+                    imageBase64Jpeg = imageBase64Jpeg,
                     usedFallback = false,
                     onPartialText = onPartialText
                 )
@@ -130,6 +146,7 @@ class CloudApiProvider @Inject constructor(
                         temperature = cfg.temperature,
                         systemPrompt = systemPrompt,
                         userPrompt = userPrompt,
+                        imageBase64Jpeg = imageBase64Jpeg,
                         usedFallback = true,
                         onPartialText = onPartialText
                     )
@@ -227,6 +244,7 @@ class CloudApiProvider @Inject constructor(
         temperature: Float,
         systemPrompt: String,
         userPrompt: String,
+        imageBase64Jpeg: String?,
         usedFallback: Boolean,
         onPartialText: (String) -> Unit
     ): String {
@@ -237,6 +255,7 @@ class CloudApiProvider @Inject constructor(
                 temperature = temperature,
                 systemPrompt = systemPrompt,
                 userPrompt = userPrompt,
+                imageBase64Jpeg = imageBase64Jpeg,
                 usedFallback = usedFallback,
                 onPartialText = onPartialText
             )
@@ -247,6 +266,7 @@ class CloudApiProvider @Inject constructor(
                 temperature = temperature,
                 systemPrompt = systemPrompt,
                 userPrompt = userPrompt,
+                imageBase64Jpeg = imageBase64Jpeg,
                 usedFallback = usedFallback,
                 onPartialText = onPartialText
             )
@@ -263,51 +283,56 @@ class CloudApiProvider @Inject constructor(
         usedFallback: Boolean
     ): String {
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-        val bodyJson = buildJsonObject {
-            put("systemInstruction", buildJsonObject {
-                put("parts", buildJsonArray {
-                    add(buildJsonObject { put("text", JsonPrimitive(systemPrompt)) })
-                })
-            })
-            put("contents", buildJsonArray {
-                add(buildJsonObject {
-                    put("role", JsonPrimitive("user"))
-                    put("parts", buildJsonArray {
-                        add(buildJsonObject { put("text", JsonPrimitive(userPrompt)) })
-                        if (!imageBase64Jpeg.isNullOrBlank()) {
-                            add(buildJsonObject {
-                                put("inlineData", buildJsonObject {
-                                    put("mimeType", JsonPrimitive("image/jpeg"))
-                                    put("data", JsonPrimitive(imageBase64Jpeg))
-                                })
-                            })
-                        }
-                    })
-                })
-            })
-            put("generationConfig", buildJsonObject {
-                put("temperature", JsonPrimitive(temperature))
-                put("responseMimeType", JsonPrimitive("application/json"))
-            })
-        }.toString()
+        val bodyJson = buildGeminiAgentBodyJson(
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            temperature = temperature,
+            imageBase64Jpeg = imageBase64Jpeg,
+            includeResponseSchema = true
+        )
 
         val req = Request.Builder().url(url).post(bodyJson.toRequestBody(mediaType)).build()
         client.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) error("Gemini API (${resp.code}): ${raw.take(240)}")
-            val root = json.parseToJsonElement(raw).jsonObject
-            val usage = root["usageMetadata"]?.jsonObject
-            settingsRepo.recordApiUsage(
-                promptTokens = usage?.get("promptTokenCount")?.jsonPrimitive?.longOrNull ?: 0L,
-                completionTokens = usage?.get("candidatesTokenCount")?.jsonPrimitive?.longOrNull ?: 0L,
-                usedVision = !imageBase64Jpeg.isNullOrBlank(),
-                usedFallback = usedFallback
-            )
-            val candidates = root["candidates"]?.jsonArray
-                ?: error("Gemini response contained no candidates")
-            return candidates[0].jsonObject["content"]!!
-                .jsonObject["parts"]!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content
+            if (!resp.isSuccessful) {
+                if (resp.code == 400) {
+                    val plainBody = buildGeminiAgentBodyJson(
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        temperature = temperature,
+                        imageBase64Jpeg = imageBase64Jpeg,
+                        includeResponseSchema = false
+                    )
+                    val retryReq = Request.Builder().url(url).post(plainBody.toRequestBody(mediaType)).build()
+                    client.newCall(retryReq).execute().use { retryResp ->
+                        val retryRaw = retryResp.body?.string().orEmpty()
+                        if (!retryResp.isSuccessful) error("Gemini API (${retryResp.code}): ${retryRaw.take(240)}")
+                        return parseGeminiGenerateContent(retryRaw, imageBase64Jpeg, usedFallback)
+                    }
+                }
+                error("Gemini API (${resp.code}): ${raw.take(240)}")
+            }
+            return parseGeminiGenerateContent(raw, imageBase64Jpeg, usedFallback)
         }
+    }
+
+    private fun parseGeminiGenerateContent(
+        raw: String,
+        imageBase64Jpeg: String?,
+        usedFallback: Boolean
+    ): String {
+        val root = json.parseToJsonElement(raw).jsonObject
+        val usage = root["usageMetadata"]?.jsonObject
+        settingsRepo.recordApiUsage(
+            promptTokens = usage?.get("promptTokenCount")?.jsonPrimitive?.longOrNull ?: 0L,
+            completionTokens = usage?.get("candidatesTokenCount")?.jsonPrimitive?.longOrNull ?: 0L,
+            usedVision = !imageBase64Jpeg.isNullOrBlank(),
+            usedFallback = usedFallback
+        )
+        val candidates = root["candidates"]?.jsonArray
+            ?: error("Gemini response contained no candidates")
+        return candidates[0].jsonObject["content"]!!
+            .jsonObject["parts"]!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content
     }
 
     private fun streamGeminiChat(
@@ -316,6 +341,7 @@ class CloudApiProvider @Inject constructor(
         temperature: Float,
         systemPrompt: String,
         userPrompt: String,
+        imageBase64Jpeg: String?,
         usedFallback: Boolean,
         onPartialText: (String) -> Unit
     ): String {
@@ -325,7 +351,8 @@ class CloudApiProvider @Inject constructor(
             systemPrompt = systemPrompt,
             userPrompt = userPrompt,
             temperature = temperature,
-            enableWebSearch = enableSearch
+            enableWebSearch = enableSearch,
+            imageBase64Jpeg = imageBase64Jpeg
         )
 
         val req = Request.Builder().url(url).post(bodyJson.toRequestBody(mediaType)).build()
@@ -338,19 +365,20 @@ class CloudApiProvider @Inject constructor(
                         systemPrompt = systemPrompt,
                         userPrompt = userPrompt,
                         temperature = temperature,
-                        enableWebSearch = false
+                        enableWebSearch = false,
+                        imageBase64Jpeg = imageBase64Jpeg
                     )
                     val retryReq = Request.Builder().url(url).post(plainBody.toRequestBody(mediaType)).build()
                     client.newCall(retryReq).execute().use { retryResp ->
                         if (!retryResp.isSuccessful) {
                             error("Gemini Stream (${retryResp.code}): ${retryResp.body?.string().orEmpty().take(240)}")
                         }
-                        return consumeGeminiSseStream(retryResp, systemPrompt, userPrompt, usedFallback, onPartialText)
+                        return consumeGeminiSseStream(retryResp, systemPrompt, userPrompt, usedFallback, !imageBase64Jpeg.isNullOrBlank(), onPartialText)
                     }
                 }
                 error("Gemini Stream (${resp.code}): ${errBody.take(240)}")
             }
-            return consumeGeminiSseStream(resp, systemPrompt, userPrompt, usedFallback, onPartialText)
+            return consumeGeminiSseStream(resp, systemPrompt, userPrompt, usedFallback, !imageBase64Jpeg.isNullOrBlank(), onPartialText)
         }
     }
 
@@ -359,6 +387,7 @@ class CloudApiProvider @Inject constructor(
         systemPrompt: String,
         userPrompt: String,
         usedFallback: Boolean,
+        usedVision: Boolean,
         onPartialText: (String) -> Unit
     ): String {
         val source = resp.body?.charStream()?.buffered() ?: error("Empty Gemini stream")
@@ -390,7 +419,7 @@ class CloudApiProvider @Inject constructor(
         settingsRepo.recordApiUsage(
             promptTokens = effectivePromptTokens,
             completionTokens = effectiveCompletionTokens,
-            usedVision = false,
+            usedVision = usedVision,
             usedFallback = usedFallback
         )
         if (mainText.isBlank() || groundingSources.isEmpty()) return mainText
@@ -495,6 +524,7 @@ class CloudApiProvider @Inject constructor(
         temperature: Float,
         systemPrompt: String,
         userPrompt: String,
+        imageBase64Jpeg: String?,
         usedFallback: Boolean,
         onPartialText: (String) -> Unit
     ): String {
@@ -511,7 +541,22 @@ class CloudApiProvider @Inject constructor(
                 })
                 add(buildJsonObject {
                     put("role", JsonPrimitive("user"))
-                    put("content", JsonPrimitive(userPrompt))
+                    if (imageBase64Jpeg.isNullOrBlank()) {
+                        put("content", JsonPrimitive(userPrompt))
+                    } else {
+                        put("content", buildJsonArray {
+                            add(buildJsonObject {
+                                put("type", JsonPrimitive("text"))
+                                put("text", JsonPrimitive(userPrompt))
+                            })
+                            add(buildJsonObject {
+                                put("type", JsonPrimitive("image_url"))
+                                put("image_url", buildJsonObject {
+                                    put("url", JsonPrimitive("data:image/jpeg;base64,$imageBase64Jpeg"))
+                                })
+                            })
+                        })
+                    }
                 })
             })
         }.toString()
@@ -552,7 +597,7 @@ class CloudApiProvider @Inject constructor(
             settingsRepo.recordApiUsage(
                 promptTokens = effectivePromptTokens,
                 completionTokens = effectiveCompletionTokens,
-                usedVision = false,
+                usedVision = !imageBase64Jpeg.isNullOrBlank(),
                 usedFallback = usedFallback
             )
             return mainText
@@ -573,11 +618,16 @@ class CloudApiProvider @Inject constructor(
     )
 
     companion object {
-        fun buildGeminiStreamBodyJson(
+        /**
+         * Builds the Gemini `generateContent` JSON request body for agent steps,
+         * enforcing an explicit `responseSchema` matching [AgentStepDecision] (v7.0).
+         */
+        fun buildGeminiAgentBodyJson(
             systemPrompt: String,
             userPrompt: String,
             temperature: Float,
-            enableWebSearch: Boolean
+            imageBase64Jpeg: String? = null,
+            includeResponseSchema: Boolean = true
         ): String = buildJsonObject {
             put("systemInstruction", buildJsonObject {
                 put("parts", buildJsonArray {
@@ -589,6 +639,66 @@ class CloudApiProvider @Inject constructor(
                     put("role", JsonPrimitive("user"))
                     put("parts", buildJsonArray {
                         add(buildJsonObject { put("text", JsonPrimitive(userPrompt)) })
+                        if (!imageBase64Jpeg.isNullOrBlank()) {
+                            add(buildJsonObject {
+                                put("inlineData", buildJsonObject {
+                                    put("mimeType", JsonPrimitive("image/jpeg"))
+                                    put("data", JsonPrimitive(imageBase64Jpeg))
+                                })
+                            })
+                        }
+                    })
+                })
+            })
+            put("generationConfig", buildJsonObject {
+                put("temperature", JsonPrimitive(temperature))
+                put("responseMimeType", JsonPrimitive("application/json"))
+                if (includeResponseSchema) {
+                    put("responseSchema", buildJsonObject {
+                        put("type", JsonPrimitive("OBJECT"))
+                        put("properties", buildJsonObject {
+                            put("thought", buildJsonObject { put("type", JsonPrimitive("STRING")) })
+                            put("action", buildJsonObject { put("type", JsonPrimitive("STRING")) })
+                            put("params", buildJsonObject { put("type", JsonPrimitive("OBJECT")) })
+                            put("requires_confirmation", buildJsonObject { put("type", JsonPrimitive("BOOLEAN")) })
+                            put("is_done", buildJsonObject { put("type", JsonPrimitive("BOOLEAN")) })
+                            put("message", buildJsonObject { put("type", JsonPrimitive("STRING")) })
+                        })
+                        put("required", buildJsonArray {
+                            add(JsonPrimitive("thought"))
+                            add(JsonPrimitive("action"))
+                            add(JsonPrimitive("is_done"))
+                        })
+                    })
+                }
+            })
+        }.toString()
+
+        fun buildGeminiStreamBodyJson(
+            systemPrompt: String,
+            userPrompt: String,
+            temperature: Float,
+            enableWebSearch: Boolean,
+            imageBase64Jpeg: String? = null
+        ): String = buildJsonObject {
+            put("systemInstruction", buildJsonObject {
+                put("parts", buildJsonArray {
+                    add(buildJsonObject { put("text", JsonPrimitive(systemPrompt)) })
+                })
+            })
+            put("contents", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", JsonPrimitive("user"))
+                    put("parts", buildJsonArray {
+                        add(buildJsonObject { put("text", JsonPrimitive(userPrompt)) })
+                        if (!imageBase64Jpeg.isNullOrBlank()) {
+                            add(buildJsonObject {
+                                put("inlineData", buildJsonObject {
+                                    put("mimeType", JsonPrimitive("image/jpeg"))
+                                    put("data", JsonPrimitive(imageBase64Jpeg))
+                                })
+                            })
+                        }
                     })
                 })
             })

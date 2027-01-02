@@ -1078,10 +1078,12 @@ Return ONLY valid JSON: {"thought":"attachment analysis","action":"chat","params
                 return answer
             }
 
-            // v3.8 + v5.0: Fast SSE streaming + Streaming Sentence TTS for pure conversational chat
+            // v3.8 + v5.0 + v7.0: Fast SSE / Local SLM token streaming + Streaming Sentence TTS
             if (cfg.streamingChatEnabled && isPureConversationalPrompt(userGoal)) {
                 val initialProvider = llmRouter.activeProvider(1, requiresVision = false)
-                if (initialProvider is com.phoneagent.app.llm.CloudApiProvider) {
+                if (initialProvider is com.phoneagent.app.llm.CloudApiProvider ||
+                    initialProvider is com.phoneagent.app.llm.LocalSlmProvider
+                ) {
                     updateStatus(if (isUz) "Javob yozilmoqda..." else "Streaming reply...")
                     val replyLang = if (isUz) "Uzbek (O'zbek tili)" else "English"
                     val memoryNote = buildMemoryContextBlock()
@@ -1100,27 +1102,36 @@ Return ONLY valid JSON: {"thought":"attachment analysis","action":"chat","params
                     val enableStreamTts = cfg.streamingTtsEnabled && (cfg.voiceOutputEnabled || _isLiveMode.value)
                     val sentenceExtractor = if (enableStreamTts) com.phoneagent.app.voice.StreamingSentenceExtractor() else null
                     var startedStreamTts = false
-                    val streamRes = initialProvider.streamChatReply(
-                        systemPrompt = chatSys,
-                        userPrompt = chatPrompt,
-                        onPartialText = { partial ->
-                            if (!stopRequested) {
-                                _streamingReply.value = partial
-                                if (sentenceExtractor != null) {
-                                    val readySentences = sentenceExtractor.feed(partial)
-                                    if (readySentences.isNotEmpty()) {
-                                        if (!startedStreamTts) {
-                                            startedStreamTts = true
-                                            voiceManager.beginStreamingSpeech(cfg.language)
-                                        }
-                                        readySentences.forEach { s ->
-                                            voiceManager.enqueueStreamingSentence(s)
-                                        }
+                    val onPartial: (String) -> Unit = { partial ->
+                        if (!stopRequested) {
+                            _streamingReply.value = partial
+                            if (sentenceExtractor != null) {
+                                val readySentences = sentenceExtractor.feed(partial)
+                                if (readySentences.isNotEmpty()) {
+                                    if (!startedStreamTts) {
+                                        startedStreamTts = true
+                                        voiceManager.beginStreamingSpeech(cfg.language)
+                                    }
+                                    readySentences.forEach { s ->
+                                        voiceManager.enqueueStreamingSentence(s)
                                     }
                                 }
                             }
                         }
-                    )
+                    }
+                    val streamRes = when (initialProvider) {
+                        is com.phoneagent.app.llm.CloudApiProvider -> initialProvider.streamChatReply(
+                            systemPrompt = chatSys,
+                            userPrompt = chatPrompt,
+                            onPartialText = onPartial
+                        )
+                        is com.phoneagent.app.llm.LocalSlmProvider -> initialProvider.streamChatReply(
+                            systemPrompt = chatSys,
+                            userPrompt = chatPrompt,
+                            onPartialText = onPartial
+                        )
+                        else -> Result.failure(IllegalStateException("Unsupported streaming provider"))
+                    }
                     val streamedText = streamRes.getOrNull()?.trim().orEmpty()
                     if (streamedText.isNotBlank()) {
                         if (sentenceExtractor != null && !stopRequested) {

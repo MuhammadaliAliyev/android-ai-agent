@@ -100,6 +100,48 @@ class LocalSlmProvider @Inject constructor(
             }
         }
 
+    /**
+     * Streams a plain-text conversational reply token-by-token on-device using MediaPipe
+     * `LlmInference.generateResponseAsync(prompt, ProgressListener)` (v7.0).
+     */
+    suspend fun streamChatReply(
+        systemPrompt: String,
+        userPrompt: String,
+        onPartialText: (String) -> Unit
+    ): Result<String> = withContext(Dispatchers.Default) {
+        runCatching {
+            val cfg = settingsRepo.settings.value
+            val isUz = cfg.language == "uz"
+            val modelPath = cfg.localModelPath
+            val modelFile = File(modelPath)
+            val validationError = LocalModelCatalog.validateModelFile(modelFile, isUz)
+            require(validationError == null) { validationError ?: "Invalid local model" }
+            cancelIdleTimer()
+            ensureLoaded(modelPath, cfg.localMaxTokens, cfg.localDelegate)
+            val engine = llmInference ?: error("Local SLM engine is not initialized")
+
+            val fullPrompt = "$systemPrompt\n\n$userPrompt\n"
+            val t0 = System.nanoTime()
+            val acc = StringBuilder()
+            val future = engine.generateResponseAsync(fullPrompt) { partial, _ ->
+                if (!partial.isNullOrEmpty()) {
+                    acc.append(partial)
+                    onPartialText(acc.toString())
+                }
+            }
+            val finalOutput = runCatching { future.get() }.getOrNull().orEmpty()
+            val resultText = if (acc.isNotEmpty()) acc.toString() else finalOutput
+            val elapsedSec = ((System.nanoTime() - t0) / 1_000_000_000.0).coerceAtLeast(0.05)
+            val approxTokens = (resultText.length / 4.0).coerceAtLeast(1.0)
+            _lastTokensPerSec.value = (approxTokens / elapsedSec).toFloat()
+            resultText.trim()
+        }.also {
+            if (_isModelLoaded.value) {
+                scheduleIdleUnload(settingsRepo.settings.value.localIdleUnloadMinutes)
+            }
+        }
+    }
+
     @Synchronized
     private fun ensureLoaded(path: String, maxTokens: Int, delegate: LocalDelegate) {
         if (llmInference != null &&
