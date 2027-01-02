@@ -76,7 +76,8 @@ object BiometricAuthHelper {
                 }
             )
         }.onFailure {
-            onAuthenticated()
+            // Fail-closed: an unexpected prompt error must never grant access.
+            onCancelled()
         }
     }
 }

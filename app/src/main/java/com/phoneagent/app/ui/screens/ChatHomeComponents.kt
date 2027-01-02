@@ -1459,6 +1459,36 @@ internal fun SmartTasksSheetContent(
                                                 modifier = Modifier.testTag("reminder_${preset.name}_${task.id}")
                                             )
                                         }
+                                        val pickerContext = androidx.compose.ui.platform.LocalContext.current
+                                        DropdownMenuItem(
+                                            text = { Text(if (isUz) "📅 Sana va vaqtni tanlash…" else "📅 Pick date & time…") },
+                                            onClick = {
+                                                reminderMenuTaskId = null
+                                                val now = java.util.Calendar.getInstance()
+                                                android.app.DatePickerDialog(
+                                                    pickerContext,
+                                                    { _, y, m, d ->
+                                                        android.app.TimePickerDialog(
+                                                            pickerContext,
+                                                            { _, h, min ->
+                                                                onSetReminder(
+                                                                    task.id,
+                                                                    com.phoneagent.app.data.TaskReminderHelper
+                                                                        .computeCustomDue(y, m, d, h, min)
+                                                                )
+                                                            },
+                                                            now.get(java.util.Calendar.HOUR_OF_DAY),
+                                                            now.get(java.util.Calendar.MINUTE),
+                                                            true
+                                                        ).show()
+                                                    },
+                                                    now.get(java.util.Calendar.YEAR),
+                                                    now.get(java.util.Calendar.MONTH),
+                                                    now.get(java.util.Calendar.DAY_OF_MONTH)
+                                                ).apply { datePicker.minDate = System.currentTimeMillis() - 1000L }.show()
+                                            },
+                                            modifier = Modifier.testTag("reminder_custom_${task.id}")
+                                        )
                                         if (task.dueAt > 0L) {
                                             DropdownMenuItem(
                                                 text = { Text(if (isUz) "🚫 Eslatmani olib tashlash" else "🚫 Remove reminder") },

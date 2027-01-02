@@ -37,6 +37,34 @@ object TaskReminderHelper {
         return cal.timeInMillis
     }
 
+    const val SNOOZE_MINUTES = 15
+
+    /** Due time for the notification "Snooze" action: now + [minutes]. */
+    fun computeSnoozeDue(nowMs: Long = System.currentTimeMillis(), minutes: Int = SNOOZE_MINUTES): Long =
+        nowMs + minutes.coerceAtLeast(1) * 60_000L
+
+    /**
+     * Builds a due time from an explicit picker selection. [month] is 0-based (Calendar style).
+     * Returns a time at least one minute in the future; past selections roll to the next day
+     * at the same clock time.
+     */
+    fun computeCustomDue(
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int,
+        minute: Int,
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Long {
+        val cal = Calendar.getInstance(timeZone).apply {
+            clear()
+            set(year, month, day, hour.coerceIn(0, 23), minute.coerceIn(0, 59), 0)
+        }
+        if (cal.timeInMillis <= nowMs + 60_000L) cal.add(Calendar.DAY_OF_YEAR, 1)
+        return cal.timeInMillis
+    }
+
     fun isOverdue(task: SmartTaskItem, nowMs: Long = System.currentTimeMillis()): Boolean =
         !task.isDone && task.dueAt > 0L && task.dueAt < nowMs
 

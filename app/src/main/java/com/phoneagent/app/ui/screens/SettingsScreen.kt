@@ -124,18 +124,30 @@ fun SettingsScreen(vm: MainViewModel) {
 
     val (usedRamMb, totalRamMb) = remember(isLocalLoaded) { vm.getMemorySummaryMb() }
 
+    var backupPassword by remember { mutableStateOf("") }
+
     val fullBackupExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
+        if (backupPassword.isNotEmpty() &&
+            backupPassword.length < com.phoneagent.app.data.BackupCrypto.MIN_PASSWORD_LENGTH
+        ) {
+            fullBackupFeedback = if (isUz) "✕ Parol kamida 6 belgi bo'lishi kerak" else "✕ Password must be at least 6 characters"
+            return@rememberLauncherForActivityResult
+        }
         runCatching {
-            val payload = vm.exportFullBackupJson()
+            val payload = vm.exportFullBackupJson(backupPassword)
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(payload.toByteArray(Charsets.UTF_8))
             } ?: error("Cannot open output stream")
         }.onSuccess {
-            fullBackupFeedback = if (isUz) "✓ To'liq zaxira saqlandi (API kalitlarsiz xavfsiz)"
-            else "✓ Full backup exported (API keys excluded)"
+            val enc = backupPassword.isNotEmpty()
+            fullBackupFeedback = if (isUz) {
+                if (enc) "✓ Shifrlangan zaxira saqlandi (AES-256)" else "✓ To'liq zaxira saqlandi (API kalitlarsiz xavfsiz)"
+            } else {
+                if (enc) "✓ Encrypted backup exported (AES-256)" else "✓ Full backup exported (API keys excluded)"
+            }
         }.onFailure { err ->
             fullBackupFeedback = "✕ ${err.message}"
         }
@@ -149,7 +161,7 @@ fun SettingsScreen(vm: MainViewModel) {
             context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                 ?: error("Cannot read backup file")
         }.onSuccess { raw ->
-            vm.importFullBackupJson(raw) { res ->
+            vm.importFullBackupJson(raw, backupPassword) { res ->
                 fullBackupFeedback = res.fold(
                     onSuccess = { it },
                     onFailure = { "✕ ${it.message}" }

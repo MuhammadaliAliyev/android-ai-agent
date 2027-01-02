@@ -39,6 +39,7 @@ object TaskReminderScheduler {
     const val CHANNEL_ID = "phoneagent_task_reminders"
     const val KEY_TASK_ID = "task_id"
     const val ACTION_MARK_DONE = "com.phoneagent.app.task.ACTION_MARK_DONE"
+    const val ACTION_SNOOZE = "com.phoneagent.app.task.ACTION_SNOOZE"
 
     fun uniqueName(taskId: Long) = "phoneagent_task_reminder_$taskId"
 
@@ -112,6 +113,15 @@ class TaskReminderWorker(
                 },
                 flags
             )
+            val snoozeIntent = PendingIntent.getBroadcast(
+                ctx,
+                taskId.toInt(),
+                Intent(ctx, TaskReminderReceiver::class.java).apply {
+                    action = TaskReminderScheduler.ACTION_SNOOZE
+                    putExtra(TaskReminderScheduler.KEY_TASK_ID, taskId)
+                },
+                flags
+            )
             val notification = NotificationCompat.Builder(ctx, TaskReminderScheduler.CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_agent_logo)
                 .setContentTitle("⏰ " + task.title.take(80))
@@ -120,6 +130,7 @@ class TaskReminderWorker(
                 .setContentIntent(openIntent)
                 .setAutoCancel(true)
                 .addAction(0, "✅ Bajarildi", doneIntent)
+                .addAction(0, "⏰ +${TaskReminderHelper.SNOOZE_MINUTES} daq", snoozeIntent)
                 .build()
             NotificationManagerCompat.from(ctx)
                 .notify(TaskReminderScheduler.notificationId(taskId), notification)
@@ -128,19 +139,29 @@ class TaskReminderWorker(
     }
 }
 
-/** Handles the "✅ Bajarildi" notification action without opening the app. */
+/** Handles the "✅ Bajarildi" and "⏰ +15 daq" notification actions without opening the app. */
 class TaskReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != TaskReminderScheduler.ACTION_MARK_DONE) return
+        val action = intent.action
+        if (action != TaskReminderScheduler.ACTION_MARK_DONE &&
+            action != TaskReminderScheduler.ACTION_SNOOZE
+        ) return
         val taskId = intent.getLongExtra(TaskReminderScheduler.KEY_TASK_ID, -1L)
         if (taskId <= 0L) return
-        runCatching {
-            val repo = EntryPointAccessors.fromApplication(
+        val repo = runCatching {
+            EntryPointAccessors.fromApplication(
                 context.applicationContext,
                 TaskReminderEntryPoint::class.java
             ).settingsRepository()
-            repo.markSmartTaskDone(taskId)
+        }.getOrNull()
+        if (action == TaskReminderScheduler.ACTION_SNOOZE) {
+            val newDue = TaskReminderHelper.computeSnoozeDue()
+            runCatching { repo?.setSmartTaskDue(taskId, newDue) }
+            TaskReminderScheduler.schedule(context, taskId, newDue)
+            runCatching { NotificationManagerCompat.from(context).cancel(TaskReminderScheduler.notificationId(taskId)) }
+            return
         }
+        runCatching { repo?.markSmartTaskDone(taskId) }
         TaskReminderScheduler.cancel(context, taskId)
     }
 }

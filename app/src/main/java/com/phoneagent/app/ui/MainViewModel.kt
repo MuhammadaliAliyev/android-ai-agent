@@ -617,14 +617,33 @@ class MainViewModel @Inject constructor(
         return if (isUz) "Zaxira provayder sozlanmagan" else "No backup provider configured"
     }
 
-    fun exportFullBackupJson(): String = com.phoneagent.app.data.FullBackupCodec.exportAll(
-        settings = settingsRepo.settings.value,
-        memories = settingsRepo.userMemories.value,
-        workflows = workflows.value,
-        smartTasks = settingsRepo.smartTasks.value
-    )
+    fun exportFullBackupJson(password: String = ""): String {
+        val plain = com.phoneagent.app.data.FullBackupCodec.exportAll(
+            settings = settingsRepo.settings.value,
+            memories = settingsRepo.userMemories.value,
+            workflows = workflows.value,
+            smartTasks = settingsRepo.smartTasks.value
+        )
+        return if (password.isBlank()) plain
+        else com.phoneagent.app.data.BackupCrypto.encrypt(plain, password)
+    }
 
-    fun importFullBackupJson(rawJson: String, onDone: (Result<String>) -> Unit) {
+    fun importFullBackupJson(rawInput: String, password: String = "", onDone: (Result<String>) -> Unit) {
+        val isUzMsg = settingsRepo.settings.value.language == "uz"
+        val rawJson = if (com.phoneagent.app.data.BackupCrypto.isEncrypted(rawInput)) {
+            if (password.isBlank()) {
+                onDone(Result.failure(IllegalArgumentException(
+                    if (isUzMsg) "Bu zaxira parol bilan himoyalangan — parolni kiriting" else "This backup is password-protected — enter the password"
+                )))
+                return
+            }
+            com.phoneagent.app.data.BackupCrypto.decrypt(rawInput, password).getOrElse {
+                onDone(Result.failure(IllegalArgumentException(
+                    if (isUzMsg) "Parol noto'g'ri yoki fayl buzilgan" else "Wrong password or corrupted file"
+                )))
+                return
+            }
+        } else rawInput
         val parsed = com.phoneagent.app.data.FullBackupCodec.importAll(rawJson)
         val data = parsed.getOrElse { err ->
             onDone(Result.failure(err))
